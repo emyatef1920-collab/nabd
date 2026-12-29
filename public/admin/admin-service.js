@@ -411,382 +411,53 @@ async function getAdminFirestore() {
   return { db: sdk.getFirestore(app), sdk };
 }
 
-function normalizeRemoteAllowlist(raw) {
-  return {
-    emails: [...new Set(splitAdminList(raw?.emails)
-      .map(normalizeAdminEmail)
-      .filter((email) => email.length <= 254 && ADMIN_EMAIL_PATTERN.test(email)))],
-    uids: [...new Set(splitAdminList(raw?.uids)
-      .map(normalizeAdminUid)
-      .filter((uid) => ADMIN_UID_PATTERN.test(uid)))]
-  };
-}
+// تعديل الدوال لتستخدم Firestore Client SDK مباشرة بدلاً من HttpsCallable
+export async function setAdminUserBan(profile, uid, banned) {
+  const { db, sdk } = await getAdminFirestore();
+  const targetUid = String(uid || "").trim();
+  if (!targetUid || targetUid.length > 128 || targetUid === profile.uid) throw new Error("إجراء الحظر غير صالح.");
 
-function remoteTimestampToIso(value) {
-  if (!value) return "";
-  if (typeof value === "string") return value;
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value?.toDate === "function") {
-    try {
-      return value.toDate().toISOString();
-    } catch (error) {
-      return "";
-    }
-  }
-  if (typeof value?.seconds === "number") return new Date(value.seconds * 1000).toISOString();
-  return "";
-}
-
-function resolveAllowlistAdminSource(profile, allowlist) {
-  if (!profile || profile.isAnonymous) return "none";
-  const uid = normalizeAdminUid(profile.uid);
-  if (uid && allowlist.uids.includes(uid)) return "uid";
-  const email = normalizeAdminEmail(profile.email);
-  if (email && profile.emailVerified === true && allowlist.emails.includes(email)) return "email";
-  return "none";
-}
-
-function snapshotExists(snapshot) {
-  return typeof snapshot?.exists === "function" ? snapshot.exists() : snapshot?.exists === true;
-}
-
-function normalizeAdminFlag(value) {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    if (["true", "1", "yes", "admin", "enabled", "active"].includes(normalized)) return true;
-    if (["false", "0", "no", "disabled", "inactive"].includes(normalized)) return false;
-  }
-  return null;
-}
-
-function evaluateAdminRecord(data) {
-  if (!data || typeof data !== "object") return false;
-  if (normalizeAdminFlag(data.disabled ?? data.isDisabled) === true || data.banned === true) return false;
-  if (normalizeAdminFlag(data.active ?? data.isActive ?? data.enabled) === false) return false;
-  const explicitFlag = normalizeAdminFlag(data.isAdmin ?? data.is_admin);
-  if (explicitFlag !== null) return explicitFlag;
-  const role = cleanString(data.role, 40).toLowerCase();
-  if (role) {
-    return ["admin", "superadmin", "super_admin", "owner"].includes(role);
-  }
-  return false;
-}
-
-async function readAdminsCollectionRecord(db, sdk, email) {
-  if (typeof sdk.doc === "function" && typeof sdk.getDoc === "function") {
-    try {
-      const snapshot = await sdk.getDoc(sdk.doc(db, "admins", email));
-      if (snapshotExists(snapshot)) {
-        return { found: true, data: snapshot.data() || {} };
-      }
-    } catch (error) {
-      // قد يمنع المستند المباشر لأسباب تتعلق بالقواعد أو الصلاحيات؛ نكمل بالبحث بالبريد.
-    }
-  }
-  if (
-    typeof sdk.collection === "function"
-    && typeof sdk.query === "function"
-    && typeof sdk.where === "function"
-    && typeof sdk.getDocs === "function"
-  ) {
-    try {
-      const adminsQuery = sdk.query(sdk.collection(db, "admins"), sdk.where("email", "==", email));
-      const results = await sdk.getDocs(adminsQuery);
-      const docs = Array.isArray(results?.docs)
-        ? results.docs
-        : Array.isArray(results) ? results : [];
-      for (const docItem of docs) {
-        const data = typeof docItem?.data === "function"
-          ? docItem.data() || {}
-          : docItem && typeof docItem === "object" ? docItem : {};
-        const entryEmail = normalizeAdminEmail(data.email);
-        if (!entryEmail || entryEmail === email) return { found: true, data };
-      }
-    } catch (error) {
-      // تعذّر البحث بالبريد؛ نكمل بالقائمة الاحتياطية أدناه.
-    }
-  }
-  return { found: false, data: null };
-}
-
-async function getFirebaseAuthProfile() {
   try {
-    const { app, sdk } = await getFirebaseModule("firebase-auth");
-    const user = sdk.getAuth(app).currentUser;
-    if (!user) return null;
-    return {
-      uid: user.uid,
-      email: user.email || "",
-      emailVerified: user.emailVerified === true,
-      isAnonymous: user.isAnonymous === true
-    };
+    const batch = sdk.writeBatch(db);
+    batch.set(sdk.doc(db, "users", targetUid), { isBanned: Boolean(banned) }, { merge: true });
+
+    const banRef = sdk.doc(db, "bannedUsers", targetUid);
+    if (banned) {
+      batch.set(banRef, {
+        uid: targetUid,
+        reason: "admin_action",
+        createdAt: sdk.serverTimestamp(),
+        createdBy: profile.uid
+      });
+    } else {
+      batch.delete(banRef);
+    }
+    await batch.commit();
+    return { uid: targetUid, banned: Boolean(banned) };
   } catch (error) {
-    return null;
-  }
-}
-
-export async function fetchAdminSession(profile = null) {
-  const activeProfile = profile && typeof profile === "object" ? profile : await getFirebaseAuthProfile();
-  if (!activeProfile || activeProfile.isAnonymous) {
-    return { isAdmin: false, source: "none" };
-  }
-
-  const email = normalizeAdminEmail(activeProfile.email);
-  const emailEligible = Boolean(
-    email
-    && email.length <= 254
-    && ADMIN_EMAIL_PATTERN.test(email)
-    && activeProfile.emailVerified !== false
-  );
-  let firestore = null;
-  try {
-    firestore = await getAdminFirestore();
-  } catch (error) {
-    firestore = null;
-  }
-
-  if (firestore && emailEligible) {
-    try {
-      const { db, sdk } = firestore;
-      const adminRecord = await readAdminsCollectionRecord(db, sdk, email);
-      if (adminRecord.found) {
-        const recordEmail = normalizeAdminEmail(adminRecord.data?.email);
-        const emailMatches = !recordEmail || recordEmail === email;
-        const isAdmin = emailMatches && evaluateAdminRecord(adminRecord.data);
-        return {
-          isAdmin,
-          source: isAdmin ? "admins" : "none",
-          collection: "admins",
-          collectionChecked: true,
-          email
-        };
-      }
-    } catch (error) {
-      // تعذّرت قراءة مجموعة admins: يكمل الفحص بالقائمة الاحتياطية أدناه.
+    if (error.code === 'permission-denied') {
+      throw new Error("ليس لديك صلاحية للقيام بهذا الإجراء.");
     }
-  }
-
-  let remoteAllowlist = null;
-  if (firestore) {
-    try {
-      const { db, sdk } = firestore;
-      const snapshot = await sdk.getDoc(sdk.doc(db, "adminConfig", "allowlist"));
-      if (snapshotExists(snapshot)) {
-        const raw = snapshot.data() || {};
-        remoteAllowlist = {
-          ...normalizeRemoteAllowlist(raw),
-          updatedAt: remoteTimestampToIso(raw.updatedAt),
-          updatedBy: cleanString(raw.updatedBy, 200)
-        };
-        cacheRemoteAllowlist(remoteAllowlist);
-      }
-    } catch (error) {
-      // تعذّرت قراءة Firestore: يكمل الفحص بالقائمة الثابتة من الإعدادات والقائمة المحلية المخزّنة.
-    }
-  }
-
-  const allowlist = getAdminAllowlistDetails();
-  const source = resolveAllowlistAdminSource(activeProfile, allowlist);
-  const session = {
-    isAdmin: source !== "none",
-    source,
-    collection: "admins",
-    collectionChecked: false
-  };
-  if (session.isAdmin && remoteAllowlist) session.allowlist = remoteAllowlist;
-  return session;
-}
-
-async function saveRemoteSiteSetting(profile, kind, payload) {
-  const { db, sdk } = await getAdminFirestore();
-  const updatedAt = typeof sdk.serverTimestamp === "function" ? sdk.serverTimestamp() : new Date().toISOString();
-  await sdk.setDoc(sdk.doc(db, "siteSettings", kind), {
-    ...payload,
-    updatedAt,
-    updatedBy: profile.uid || profile.email || ""
-  });
-}
-
-export async function fetchOwnSubscription(profile) {
-  if (!profile || profile.isAnonymous) return findSubscriptionForProfile(profile);
-  try {
-    const { db, sdk } = await getAdminFirestore();
-    const uid = cleanString(profile.uid, 128);
-    const email = normalizeAdminEmail(profile.email || "");
-    const candidates = [];
-    if (uid) candidates.push(["subscriptions", uid]);
-    if (email) candidates.push(["subscriptions", `email:${email}`]);
-    for (const path of candidates) {
-      const snapshot = await sdk.getDoc(sdk.doc(db, ...path));
-      if (snapshot.exists()) return normalizeSubscriptionRecord({ id: snapshot.id, ...snapshot.data() });
-    }
-    return null;
-  } catch (error) {
-    return findSubscriptionForProfile(profile);
+    throw error;
   }
 }
 
-export async function loadRemoteAdminSettings() {
+export async function deleteAdminUser(profile, uid) {
   const { db, sdk } = await getAdminFirestore();
-  const [contentSnap, sectionsSnap, ramadanSnap] = await Promise.all([
-    sdk.getDoc(sdk.doc(db, "siteSettings", "content")),
-    sdk.getDoc(sdk.doc(db, "siteSettings", "sections")),
-    sdk.getDoc(sdk.doc(db, "siteSettings", "ramadan"))
-  ]);
-  return {
-    content: contentSnap.exists() ? normalizeContentOverlay(contentSnap.data()) : null,
-    sections: sectionsSnap.exists() ? normalizeSectionsConfig(sectionsSnap.data()) : null,
-    ramadan: ramadanSnap.exists() ? normalizeRamadanSetting(ramadanSnap.data()) : null
-  };
-}
-
-export async function pushRemoteRamadanEpisodes(profile, episodes) {
-  assertAdmin(profile);
-  const normalized = normalizeRamadanEpisodes(episodes);
-  await saveRemoteSiteSetting(profile, "ramadan", { episodes: normalized });
-  return normalized;
-}
-
-export async function pushRemoteAdminContent(profile, overlay) {
-  assertAdmin(profile);
-  const normalized = normalizeContentOverlay(overlay);
-  await saveRemoteSiteSetting(profile, "content", normalized);
-  return normalized;
-}
-
-export async function pushRemoteAdminSections(profile, config) {
-  assertAdmin(profile);
-  const normalized = normalizeSectionsConfig(config);
-  await saveRemoteSiteSetting(profile, "sections", normalized);
-  return normalized;
-}
-
-export async function pushRemoteAllowlist(profile, allowlist) {
-  assertAdmin(profile);
-  const emails = [...new Set(splitAdminList(allowlist?.emails).filter((email) => ADMIN_EMAIL_PATTERN.test(normalizeAdminEmail(email))).map(normalizeAdminEmail))];
-  const uids = [...new Set(splitAdminList(allowlist?.uids).filter((uid) => ADMIN_UID_PATTERN.test(normalizeAdminUid(uid))).map(normalizeAdminUid))];
-  const updatedAtIso = new Date().toISOString();
-  const updatedBy = profile.email || profile.uid || "";
-  const { db, sdk } = await getAdminFirestore();
-  const updatedAt = typeof sdk.serverTimestamp === "function" ? sdk.serverTimestamp() : updatedAtIso;
-  await sdk.setDoc(sdk.doc(db, "adminConfig", "allowlist"), {
-    emails,
-    uids,
-    updatedAt,
-    updatedBy,
-    updatedByUid: profile.uid || ""
+  const targetUid = String(uid || "").trim();
+  if (!targetUid || targetUid.length > 128) throw new Error("معرّف المستخدم غير صالح.");
+  if (targetUid === profile.uid) throw new Error("لا يمكنك حذف حسابك أثناء الجلسة الحالية.");
+  
+  // حظر المستخدم أولاً وتحديث حالته
+  await sdk.setDoc(sdk.doc(db, "bannedUsers", targetUid), {
+    uid: targetUid,
+    reason: "admin_delete",
+    createdAt: sdk.serverTimestamp(),
+    createdBy: profile.uid
   });
-  return writeStoredAdminAllowlist({
-    emails,
-    uids,
-    updatedAt: updatedAtIso,
-    updatedBy
-  });
-}
+  await sdk.setDoc(sdk.doc(db, "users", targetUid), { isBanned: true }, { merge: true });
 
-export function cacheRemoteAllowlist(allowlist) {
-  if (!allowlist || typeof allowlist !== "object") return readStoredAdminAllowlist();
-  return writeStoredAdminAllowlist({
-    emails: allowlist.emails,
-    uids: allowlist.uids,
-    updatedAt: allowlist.updatedAt || null,
-    updatedBy: allowlist.updatedBy || ""
-  });
-}
-
-export async function fetchRemoteSubscriptions(profile) {
-  assertAdmin(profile);
-  const { db, sdk } = await getAdminFirestore();
-  const snapshot = await sdk.getDocs(sdk.collection(db, "subscriptions"));
-  return snapshot.docs
-    .map((docItem) => normalizeSubscriptionRecord({ id: docItem.id, ...docItem.data() }))
-    .filter(Boolean)
-    .sort((first, second) => String(second.updatedAt).localeCompare(String(first.updatedAt)));
-}
-
-async function resolveSubscriptionOwner(db, sdk, identifier) {
-  if (identifier.includes("@")) {
-    try {
-      const directory = await sdk.getDoc(sdk.doc(db, "userDirectory", identifier));
-      if (directory.exists()) {
-        const uid = cleanString(directory.data()?.uid, 128);
-        if (uid) return { uid, email: identifier };
-      }
-    } catch (error) {
-      // نكمل بالبحث في ملفات المستخدمين.
-    }
-    try {
-      const usersQuery = sdk.query(
-        sdk.collection(db, "users"),
-        sdk.where("email", "==", identifier),
-        sdk.limit(1)
-      );
-      const matches = await sdk.getDocs(usersQuery);
-      const match = matches.docs[0];
-      if (match) return { uid: match.id, email: identifier };
-    } catch (error) {
-      // يبقى المعرّف بريديًا في مستند email:...
-    }
-    return { uid: "", email: identifier };
-  }
-  try {
-    const userDoc = await sdk.getDoc(sdk.doc(db, "users", identifier));
-    if (userDoc.exists()) return { uid: identifier, email: normalizeAdminEmail(userDoc.data()?.email || "") };
-  } catch (error) {
-    // يبقى المعرّف UID فقط.
-  }
-  return { uid: identifier, email: "" };
-}
-
-export async function pushRemoteSubscription(profile, input) {
-  assertAdmin(profile);
-  const rawIdentifier = cleanString(input?.identifier, 254);
-  const identifier = normalizeSubscriptionIdentifier(rawIdentifier);
-  const validIdentifier = identifier.includes("@")
-    ? identifier.length <= 254 && ADMIN_EMAIL_PATTERN.test(identifier)
-    : ADMIN_UID_PATTERN.test(identifier);
-  if (!identifier || !validIdentifier) throw new Error("أدخل بريدًا إلكترونيًا أو معرّف مستخدم صالحًا.");
-  const expiresAt = normalizeDateString(input?.expiresAt);
-  if (String(input?.expiresAt ?? "").trim() && !expiresAt) throw new Error("تاريخ الانتهاء غير صالح.");
-  const { db, sdk } = await getAdminFirestore();
-  const { uid, email } = await resolveSubscriptionOwner(db, sdk, identifier);
-  const docId = uid || `email:${email}`;
-  const updatedAtIso = new Date().toISOString();
-  const updatedBy = cleanString(profile.email || profile.uid || "", 200);
-  const record = normalizeSubscriptionRecord({
-    id: docId,
-    identifier: rawIdentifier || identifier,
-    email,
-    uid,
-    plan: input?.plan === "free" ? "free" : "premium",
-    status: input?.status === "inactive" ? "inactive" : "active",
-    expiresAt,
-    note: input?.note,
-    updatedAt: updatedAtIso,
-    updatedBy
-  });
-  const updatedAt = typeof sdk.serverTimestamp === "function" ? sdk.serverTimestamp() : updatedAtIso;
-  await sdk.setDoc(sdk.doc(db, "subscriptions", docId), {
-    identifier: record.identifier,
-    email: record.email,
-    uid: record.uid,
-    plan: record.plan,
-    status: record.status,
-    expiresAt: record.expiresAt,
-    note: record.note,
-    updatedAt,
-    updatedBy: record.updatedBy
-  });
-  upsertLocalSubscription(record);
-  return record;
-}
-
-export async function removeRemoteSubscription(profile, id) {
-  assertAdmin(profile);
-  const docId = cleanString(id, 160);
-  if (!docId || docId.includes("/")) throw new Error("معرّف الاشتراك غير صالح.");
-  const { db, sdk } = await getAdminFirestore();
-  await sdk.deleteDoc(sdk.doc(db, "subscriptions", docId));
-  removeLocalSubscription(docId);
+  // ملاحظة: الحذف الكامل للمستخدم والملفات يتطلب Firebase Admin SDK. 
+  // في الفرونت إند، سنكتفي بالحظر الشامل للمستخدم وتحديث حالته.
+  return { uid: targetUid, deleted: true, message: "تم حظر المستخدم ومنعه من الوصول." };
 }

@@ -181,9 +181,11 @@ exports.adminSetUserBan = onCall({ region: "us-central1" }, async (request) => {
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         createdBy: request.auth.uid
       });
+      await userProfiles.doc(uid).set({ isBanned: true }, { merge: true });
       await admin.auth().updateUser(uid, { disabled: true });
       await admin.auth().revokeRefreshTokens(uid);
     } else {
+      await userProfiles.doc(uid).set({ isBanned: false }, { merge: true });
       await admin.auth().updateUser(uid, { disabled: false });
       await banRef.delete();
     }
@@ -221,6 +223,7 @@ exports.adminDeleteUser = onCall({ region: "us-central1", timeoutSeconds: 540 },
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     createdBy: request.auth.uid
   });
+  await userProfiles.doc(uid).set({ isBanned: true }, { merge: true });
   await admin.auth().updateUser(uid, { disabled: true });
   await admin.auth().revokeRefreshTokens(uid);
 

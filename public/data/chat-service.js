@@ -244,18 +244,30 @@ export async function setAdminUserBan(profile, uid, banned) {
   const { db, firestore } = await getAdminChatContext(profile);
   const targetUid = String(uid || "").trim();
   if (!targetUid || targetUid.length > 128 || targetUid === profile.uid) throw new Error("إجراء الحظر غير صالح.");
-  const banRef = firestore.doc(db, "bannedUsers", targetUid);
-  if (banned) {
-    await firestore.setDoc(banRef, {
-      uid: targetUid,
-      reason: "admin_action",
-      createdAt: firestore.serverTimestamp(),
-      createdBy: profile.uid
-    });
-  } else {
-    await firestore.deleteDoc(banRef);
+  
+  try {
+    await firestore.setDoc(firestore.doc(db, "users", targetUid), {
+      isBanned: Boolean(banned)
+    }, { merge: true });
+    
+    const banRef = firestore.doc(db, "bannedUsers", targetUid);
+    if (banned) {
+      await firestore.setDoc(banRef, {
+        uid: targetUid,
+        reason: "admin_action",
+        createdAt: firestore.serverTimestamp(),
+        createdBy: profile.uid
+      });
+    } else {
+      await firestore.deleteDoc(banRef);
+    }
+    return { uid: targetUid, banned: Boolean(banned) };
+  } catch (error) {
+    if (error.code === 'permission-denied') {
+      throw new Error("ليس لديك صلاحية للقيام بهذا الإجراء.");
+    }
+    throw error;
   }
-  return { uid: targetUid, banned: Boolean(banned) };
 }
 
 export async function deleteAdminUser(profile, uid) {

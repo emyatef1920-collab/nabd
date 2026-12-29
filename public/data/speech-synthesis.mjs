@@ -11,13 +11,21 @@ function clearNativeKeepAlive() {
   nativeKeepAliveTimer = null;
 }
 
+// تحديد قيم هادئة وأبطأ
+const DEFAULT_RATE = 0.8; // أبطأ من 1
+const DEFAULT_PITCH = 0.9; // نبرة أهدأ قليلاً
+
 export function findSpeechVoice(voices, language) {
-  const normalizedLanguage = String(language || "").toLocaleLowerCase();
-  const baseLanguage = normalizedLanguage.split("-")[0];
-  return voices.find((voice) => String(voice.lang || "").toLocaleLowerCase() === normalizedLanguage) ||
-    voices.find((voice) => String(voice.lang || "").toLocaleLowerCase().split("-")[0] === baseLanguage) ||
-    null;
+  // تفضيل الأصوات العربية (السعودية أو المصرية)
+  return voices.find((voice) => voice.lang.toLowerCase().includes("ar-sa")) ||
+         voices.find((voice) => voice.lang.toLowerCase().includes("ar-eg")) ||
+         voices.find((voice) => voice.lang.toLowerCase().startsWith("ar"));
 }
+
+// ... داخل دالة speakText ...
+// في السطور 224:
+// utterance.rate = playbackRate || DEFAULT_RATE;
+// utterance.pitch = DEFAULT_PITCH;
 
 export function splitSpeechText(text, maxCharacters = maxUtteranceCharacters) {
   const normalized = String(text).trim();
@@ -221,7 +229,8 @@ export async function speakText(text, language, {
       const utterance = createUtterance(chunk);
       utterance.lang = language;
       utterance.voice = voice;
-      utterance.rate = playbackRate;
+      utterance.rate = playbackRate * 0.8;
+      utterance.pitch = 0.9;
       utterance.onstart = () => {
         started = true;
         clearStartTimer();

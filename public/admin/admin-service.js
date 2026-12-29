@@ -394,6 +394,16 @@ export function findSubscriptionForProfile(profile, subscriptions = readAdminSub
   ) || null;
 }
 
+/* ---------- التحقق من الأدمن ---------- */
+
+export function assertAdmin(profile) {
+  if (!isAdminProfile(profile)) {
+    const error = new Error(ADMIN_UNAUTHORIZED_MESSAGE);
+    error.code = "unauthorized";
+    throw error;
+  }
+}
+
 /* ---------- إدارة التحكم في المحتوى (القفل/الفتح) ---------- */
 
 export async function toggleContentLock(profile, collectionName, docId, isFree) {

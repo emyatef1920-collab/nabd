@@ -31,7 +31,6 @@ import {
   AD_EXCLUDED_VIEWS,
   SECTION_VISIBILITY_OPTIONS,
   assertAdmin,
-  assertAdmin,
   buildManagedLevel,
   cacheRemoteAllowlist,
   clearAdminContent,

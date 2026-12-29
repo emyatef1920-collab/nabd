@@ -394,14 +394,25 @@ export function findSubscriptionForProfile(profile, subscriptions = readAdminSub
   ) || null;
 }
 
-/* ---------- التحقق من الأدمن ---------- */
+/* ---------- إدارة التحكم في المحتوى (القفل/الفتح) ---------- */
 
-export function assertAdmin(profile) {
-  if (!isAdminProfile(profile)) {
-    const error = new Error(ADMIN_UNAUTHORIZED_MESSAGE);
-    error.code = "unauthorized";
-    throw error;
+export async function toggleContentLock(profile, collectionName, docId, isFree) {
+  assertAdmin(profile);
+  const { db, sdk } = await getAdminFirestore();
+  
+  // التحقق من المجموعات المسموح بتعديلها
+  const allowedCollections = ["lessons", "quizzes", "readings", "ramadan_stories", "sections", "ads"];
+  if (!allowedCollections.includes(collectionName)) {
+    throw new Error("لا يمكن تعديل حالة القفل لهذه المجموعة.");
   }
+
+  await sdk.updateDoc(sdk.doc(db, collectionName, docId), {
+    isFree: Boolean(isFree),
+    updatedAt: sdk.serverTimestamp(),
+    updatedBy: profile.uid || profile.email || ""
+  });
+  
+  return { docId, isFree: Boolean(isFree) };
 }
 
 /* ---------- المزامنة المباشرة مع Firestore (Client SDK) ---------- */

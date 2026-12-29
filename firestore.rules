@@ -27,12 +27,14 @@ service cloud.firestore {
     }
 
     match /lessons/{lessonId} {
-      allow read: if activeUser() && !isBanned(request.auth.uid);
+      allow read: if activeUser() && !isBanned(request.auth.uid) 
+        && (resource.data.isFree == true || exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)));
       allow write: if isAdmin();
     }
 
     match /quizzes/{quizId} {
-      allow read: if activeUser() && !isBanned(request.auth.uid);
+      allow read: if activeUser() && !isBanned(request.auth.uid)
+        && (resource.data.isFree == true || exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)));
       allow write: if isAdmin();
     }
 

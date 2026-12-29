@@ -41,6 +41,7 @@ import {
   findSubscriptionForProfile,
   isSubscriptionActive,
   lessonOverrideKey,
+  toggleContentLock,
   loadRemoteAdminSettings,
   normalizeContentOverlay,
   normalizeSectionsConfig,
@@ -2999,6 +3000,24 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
+    const toggleFreeBtn = target.closest("[data-admin-toggle-free]");
+    if (toggleFreeBtn) {
+      event.preventDefault();
+      const profile = requireAdminAction();
+      if (!profile) return;
+      const docId = toggleFreeBtn.dataset.adminToggleFree;
+      const collectionName = toggleFreeBtn.dataset.collection;
+      const currentlyFree = toggleFreeBtn.textContent.trim() === "قفل";
+      try {
+        await toggleContentLock(profile, collectionName, docId, !currentlyFree);
+        showToast(`تم ${currentlyFree ? "قفل" : "فتح"} المحتوى بنجاح.`);
+        renderAdminLessonsPanel();
+      } catch (error) {
+        showToast(`خطأ: ${error.message}`);
+      }
+      return;
+    }
+
     const resetLessonBtn = target.closest("[data-admin-reset-lesson]");
     if (resetLessonBtn) {
       event.preventDefault();
@@ -3358,6 +3377,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           </div>
           <div class="admin-user-actions">
             <button class="soft-action" type="button" data-admin-toggle-lesson="${escapeHtml(key)}">${hidden ? "إظهار" : "إخفاء"}</button>
+            <button class="soft-action" type="button" data-admin-toggle-free="${escapeHtml(lesson.id)}" data-collection="lessons">${lesson.isFree ? "قفل" : "فتح"}</button>
             ${override ? `<button class="text-action" type="button" data-admin-reset-lesson="${escapeHtml(key)}">استعادة الأصل</button>` : ""}
           </div>
         </article>`;
@@ -3426,6 +3446,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           </div>
           <div class="admin-user-actions">
             <button class="soft-action" type="button" data-admin-toggle-test="${escapeHtml(key)}">${hidden ? "إظهار" : "إخفاء"}</button>
+            <button class="soft-action" type="button" data-admin-toggle-free="${escapeHtml(test.id)}" data-collection="quizzes">${test.isFree ? "قفل" : "فتح"}</button>
             ${override ? `<button class="text-action" type="button" data-admin-reset-test="${escapeHtml(key)}">استعادة الأصل</button>` : ""}
           </div>
         </article>`;

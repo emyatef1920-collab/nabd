@@ -404,6 +404,13 @@ export function assertAdmin(profile) {
   }
 }
 
+export function fetchAdminSession(profile) {
+  return {
+    isAdmin: isAdminProfile(profile),
+    source: isAdminProfile(profile) ? "local" : "none"
+  };
+}
+
 export function cacheRemoteAllowlist(allowlist) {
   if (!allowlist || typeof allowlist !== "object") return readStoredAdminAllowlist();
   return writeStoredAdminAllowlist({

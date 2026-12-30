@@ -4101,6 +4101,11 @@ document.addEventListener("DOMContentLoaded", async () => {
             <span class="story-level">${escapeHtml(story.level)}</span>
             <div class="story-actions">
               <button class="read-story-btn" type="button" data-open-story="${escapeHtml(story.id)}" data-back-view="القصص" data-nav-view="القصص">اقرأ القصة</button>
+              ${appStore.getState().profile?.email === "emyatef1920@gmail.com" ? `
+                <button class="lock-toggle-btn" type="button" data-toggle-lock="${escapeHtml(story.id)}" data-collection="readings" data-is-free="${story.isFree ? 'false' : 'true'}" title="${story.isFree ? 'قفل القصة' : 'فتح القصة'}">
+                  <i data-lucide="${story.isFree ? 'unlock' : 'lock'}"></i>
+                </button>
+              ` : ""}
               <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(story.text || `${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(languages.find((item) => item.id === story.languageId)?.speechCode || "ar-SA")}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع إلى القصة"><i data-lucide="volume-2"></i></button>
               <button class="download-icon-btn" type="button" data-download-story="${escapeHtml(story.id)}" aria-label="تحميل ${escapeHtml(story.title)}" title="تحميل القصة"><i data-lucide="download"></i></button>
             </div>
@@ -10072,8 +10077,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     openSearchResult(searchResults[Number(option.dataset.searchIndex)]);
   });
 
-  document.addEventListener("click", (event) => {
+  document.addEventListener("click", async (event) => {
     if (!searchBox.contains(event.target)) closeSearchPanel();
+    
+    const lockBtn = event.target.closest(".lock-toggle-btn");
+    if (lockBtn) {
+      const docId = lockBtn.dataset.toggleLock;
+      const collection = lockBtn.dataset.collection;
+      const isFree = lockBtn.dataset.isFree === "true";
+      try {
+        await toggleContentLock(appStore.getState().profile, collection, docId, isFree);
+        showToast(`تم ${isFree ? "فتح" : "قفل"} القصة بنجاح.`);
+        // Re-render to update UI
+        renderStories();
+      } catch (error) {
+        showToast(`خطأ: ${error.message}`);
+      }
+    }
   });
 
   document.addEventListener("keydown", (event) => {

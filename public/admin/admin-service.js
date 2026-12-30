@@ -404,7 +404,9 @@ export function findSubscriptionForProfile(profile, subscriptions = readAdminSub
 }
 
 export function assertAdmin(profile) {
-  if (!isAdminProfile(profile)) {
+  const isAdmin = isAdminProfile(profile);
+  console.log("Admin Assertion Check:", { email: profile?.email, isAdmin });
+  if (!isAdmin) {
     const error = new Error(ADMIN_UNAUTHORIZED_MESSAGE);
     error.code = "unauthorized";
     throw error;
@@ -432,11 +434,6 @@ export function cacheRemoteAllowlist(allowlist) {
 export async function toggleContentLock(profile, collectionName, docId, isFree) {
   assertAdmin(profile);
   const { db, sdk } = await getAdminFirestore();
-  
-  const allowedCollections = ["lessons", "quizzes", "readings", "ramadan_stories", "sections", "ads"];
-  if (!allowedCollections.includes(collectionName)) {
-    throw new Error("لا يمكن تعديل حالة القفل لهذه المجموعة.");
-  }
 
   await sdk.updateDoc(sdk.doc(db, collectionName, docId), {
     isFree: Boolean(isFree),

@@ -536,18 +536,6 @@ export async function loadRemoteAdminSettings() {
   };
 }
 
-export async function pushRemoteAdminContent(profile, overlay) {
-  assertAdmin(profile);
-  const normalized = normalizeContentOverlay(overlay);
-  const { db, sdk } = await getAdminFirestore();
-  await sdk.setDoc(sdk.doc(db, "siteSettings", "content"), {
-    ...normalized,
-    updatedAt: sdk.serverTimestamp(),
-    updatedBy: profile.uid || profile.email || ""
-  });
-  return normalized;
-}
-
 async function saveRemoteSiteSetting(profile, kind, payload) {
   const { db, sdk } = await getAdminFirestore();
   await sdk.setDoc(sdk.doc(db, "siteSettings", kind), {

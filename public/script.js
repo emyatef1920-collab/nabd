@@ -4101,11 +4101,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             <span class="story-level">${escapeHtml(story.level)}</span>
             <div class="story-actions">
               <button class="read-story-btn" type="button" data-open-story="${escapeHtml(story.id)}" data-back-view="القصص" data-nav-view="القصص">اقرأ القصة</button>
+              
+              ${story.isFree !== true ? '<i data-lucide="lock" title="محتوى مقفل"></i>' : ''}
+
               ${isAdminProfile(appStore.getState().profile) ? `
                 <button class="lock-toggle-btn" type="button" data-toggle-lock="${escapeHtml(story.id)}" data-collection="readings" data-is-free="${story.isFree === true ? 'false' : 'true'}" title="${story.isFree === true ? 'قفل القصة' : 'فتح القصة'}">
                   <i data-lucide="${story.isFree === true ? 'unlock' : 'lock'}"></i>
                 </button>
               ` : ""}
+              
               <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(story.text || `${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(languages.find((item) => item.id === story.languageId)?.speechCode || "ar-SA")}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع إلى القصة"><i data-lucide="volume-2"></i></button>
               <button class="download-icon-btn" type="button" data-download-story="${escapeHtml(story.id)}" aria-label="تحميل ${escapeHtml(story.title)}" title="تحميل القصة"><i data-lucide="download"></i></button>
             </div>

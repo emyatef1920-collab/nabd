@@ -456,7 +456,15 @@ export async function fetchOwnSubscription(profile) {
   return findSubscriptionForProfile(profile);
 }
 
-/* ---------- المزامنة المباشرة مع Firestore (Client SDK) ---------- */
+export async function fetchRemoteSubscriptions(profile) {
+  assertAdmin(profile);
+  const { db, sdk } = await getAdminFirestore();
+  const snapshot = await sdk.getDocs(sdk.collection(db, "subscriptions"));
+  return snapshot.docs
+    .map((docItem) => normalizeSubscriptionRecord({ id: docItem.id, ...docItem.data() }))
+    .filter(Boolean)
+    .sort((first, second) => String(second.updatedAt).localeCompare(String(first.updatedAt)));
+}
 
 async function getAdminFirestore() {
   const { app, sdk } = await getFirebaseModule("firebase-firestore");

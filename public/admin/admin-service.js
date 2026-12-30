@@ -535,3 +535,19 @@ export async function loadRemoteAdminSettings() {
     ramadan: ramadanSnap.exists() ? normalizeRamadanSetting(ramadanSnap.data()) : null
   };
 }
+
+async function saveRemoteSiteSetting(profile, kind, payload) {
+  const { db, sdk } = await getAdminFirestore();
+  await sdk.setDoc(sdk.doc(db, "siteSettings", kind), {
+    ...payload,
+    updatedAt: sdk.serverTimestamp(),
+    updatedBy: profile.uid || profile.email || ""
+  });
+}
+
+export async function pushRemoteAdminContent(profile, overlay) {
+  assertAdmin(profile);
+  const normalized = normalizeContentOverlay(overlay);
+  await saveRemoteSiteSetting(profile, "content", normalized);
+  return normalized;
+}

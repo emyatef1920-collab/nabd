@@ -521,3 +521,17 @@ export async function deleteAdminUser(profile, uid) {
   // في الفرونت إند، سنكتفي بالحظر الشامل للمستخدم وتحديث حالته.
   return { uid: targetUid, deleted: true, message: "تم حظر المستخدم ومنعه من الوصول." };
 }
+
+export async function loadRemoteAdminSettings() {
+  const { db, sdk } = await getAdminFirestore();
+  const [contentSnap, sectionsSnap, ramadanSnap] = await Promise.all([
+    sdk.getDoc(sdk.doc(db, "siteSettings", "content")),
+    sdk.getDoc(sdk.doc(db, "siteSettings", "sections")),
+    sdk.getDoc(sdk.doc(db, "siteSettings", "ramadan"))
+  ]);
+  return {
+    content: contentSnap.exists() ? normalizeContentOverlay(contentSnap.data()) : null,
+    sections: sectionsSnap.exists() ? normalizeSectionsConfig(sectionsSnap.data()) : null,
+    ramadan: ramadanSnap.exists() ? normalizeRamadanSetting(ramadanSnap.data()) : null
+  };
+}

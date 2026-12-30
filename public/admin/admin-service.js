@@ -69,7 +69,20 @@ function cleanId(value, maxLength = 160) {
   return cleanString(value, maxLength).replace(/\s+/g, "-");
 }
 
-/* ---------- إدارة الدروس والاختبارات ---------- */
+function remoteTimestampToIso(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value?.toDate === "function") {
+    try {
+      return value.toDate().toISOString();
+    } catch (error) {
+      return "";
+    }
+  }
+  if (typeof value?.seconds === "number") return new Date(value.seconds * 1000).toISOString();
+  return "";
+}
 
 export function lessonOverrideKey(audience, languageId, levelId, lessonId) {
   return `${audience}:${languageId}:${levelId}:${lessonId}`;
@@ -269,8 +282,6 @@ export function buildManagedLevel(audience, languageId, level) {
   };
 }
 
-/* ---------- إدارة إظهار الأقسام والإعلانات ---------- */
-
 export function defaultSectionsConfig() {
   return {
     hiddenSections: [],
@@ -309,8 +320,6 @@ export function writeAdminSections(config) {
   safeWriteJson(SECTIONS_STORAGE_KEY, normalized);
   return normalized;
 }
-
-/* ---------- إدارة الاشتراكات يدويًا ---------- */
 
 export function normalizeSubscriptionIdentifier(value) {
   const raw = String(value ?? "").trim();
@@ -394,8 +403,6 @@ export function findSubscriptionForProfile(profile, subscriptions = readAdminSub
   ) || null;
 }
 
-/* ---------- التحقق من الأدمن ---------- */
-
 export function assertAdmin(profile) {
   if (!isAdminProfile(profile)) {
     const error = new Error(ADMIN_UNAUTHORIZED_MESSAGE);
@@ -405,7 +412,6 @@ export function assertAdmin(profile) {
 }
 
 export async function fetchAdminSession(profile) {
-  // بما أننا ألغينا Cloud Functions، نتحقق محليًا من صلاحية الأدمن
   const isAdmin = isAdminProfile(profile);
   return {
     isAdmin: isAdmin,
@@ -422,11 +428,11 @@ export function cacheRemoteAllowlist(allowlist) {
     updatedBy: allowlist.updatedBy || ""
   });
 }
+
 export async function toggleContentLock(profile, collectionName, docId, isFree) {
   assertAdmin(profile);
   const { db, sdk } = await getAdminFirestore();
   
-  // التحقق من المجموعات المسموح بتعديلها
   const allowedCollections = ["lessons", "quizzes", "readings", "ramadan_stories", "sections", "ads"];
   if (!allowedCollections.includes(collectionName)) {
     throw new Error("لا يمكن تعديل حالة القفل لهذه المجموعة.");
@@ -469,57 +475,6 @@ export async function fetchRemoteSubscriptions(profile) {
 async function getAdminFirestore() {
   const { app, sdk } = await getFirebaseModule("firebase-firestore");
   return { db: sdk.getFirestore(app), sdk };
-}
-
-// تعديل الدوال لتستخدم Firestore Client SDK مباشرة بدلاً من HttpsCallable
-export async function setAdminUserBan(profile, uid, banned) {
-  const { db, sdk } = await getAdminFirestore();
-  const targetUid = String(uid || "").trim();
-  if (!targetUid || targetUid.length > 128 || targetUid === profile.uid) throw new Error("إجراء الحظر غير صالح.");
-
-  try {
-    const batch = sdk.writeBatch(db);
-    batch.set(sdk.doc(db, "users", targetUid), { isBanned: Boolean(banned) }, { merge: true });
-
-    const banRef = sdk.doc(db, "bannedUsers", targetUid);
-    if (banned) {
-      batch.set(banRef, {
-        uid: targetUid,
-        reason: "admin_action",
-        createdAt: sdk.serverTimestamp(),
-        createdBy: profile.uid
-      });
-    } else {
-      batch.delete(banRef);
-    }
-    await batch.commit();
-    return { uid: targetUid, banned: Boolean(banned) };
-  } catch (error) {
-    if (error.code === 'permission-denied') {
-      throw new Error("ليس لديك صلاحية للقيام بهذا الإجراء.");
-    }
-    throw error;
-  }
-}
-
-export async function deleteAdminUser(profile, uid) {
-  const { db, sdk } = await getAdminFirestore();
-  const targetUid = String(uid || "").trim();
-  if (!targetUid || targetUid.length > 128) throw new Error("معرّف المستخدم غير صالح.");
-  if (targetUid === profile.uid) throw new Error("لا يمكنك حذف حسابك أثناء الجلسة الحالية.");
-  
-  // حظر المستخدم أولاً وتحديث حالته
-  await sdk.setDoc(sdk.doc(db, "bannedUsers", targetUid), {
-    uid: targetUid,
-    reason: "admin_delete",
-    createdAt: sdk.serverTimestamp(),
-    createdBy: profile.uid
-  });
-  await sdk.setDoc(sdk.doc(db, "users", targetUid), { isBanned: true }, { merge: true });
-
-  // ملاحظة: الحذف الكامل للمستخدم والملفات يتطلب Firebase Admin SDK. 
-  // في الفرونت إند، سنكتفي بالحظر الشامل للمستخدم وتحديث حالته.
-  return { uid: targetUid, deleted: true, message: "تم حظر المستخدم ومنعه من الوصول." };
 }
 
 export async function loadRemoteAdminSettings() {
@@ -586,4 +541,140 @@ export async function pushRemoteRamadanEpisodes(profile, episodes) {
   const normalized = normalizeRamadanEpisodes(episodes);
   await saveRemoteSiteSetting(profile, "ramadan", { episodes: normalized });
   return normalized;
+}
+
+export async function pushRemoteSubscription(profile, input) {
+  assertAdmin(profile);
+  const rawIdentifier = cleanString(input?.identifier, 254);
+  const identifier = normalizeSubscriptionIdentifier(rawIdentifier);
+  const validIdentifier = identifier.includes("@")
+    ? identifier.length <= 254 && ADMIN_EMAIL_PATTERN.test(identifier)
+    : ADMIN_UID_PATTERN.test(identifier);
+  if (!identifier || !validIdentifier) throw new Error("أدخل بريدًا إلكترونيًا أو معرّف مستخدم صالحًا.");
+  const expiresAt = normalizeDateString(input?.expiresAt);
+  if (String(input?.expiresAt ?? "").trim() && !expiresAt) throw new Error("تاريخ الانتهاء غير صالح.");
+  const { db, sdk } = await getAdminFirestore();
+  const { uid, email } = await resolveSubscriptionOwner(db, sdk, identifier);
+  const docId = uid || `email:${email}`;
+  const updatedAtIso = new Date().toISOString();
+  const updatedBy = cleanString(profile.email || profile.uid || "", 200);
+  const record = normalizeSubscriptionRecord({
+    id: docId,
+    identifier: rawIdentifier || identifier,
+    email,
+    uid,
+    plan: input?.plan === "free" ? "free" : "premium",
+    status: input?.status === "inactive" ? "inactive" : "active",
+    expiresAt,
+    note: input?.note,
+    updatedAt: updatedAtIso,
+    updatedBy
+  });
+  const updatedAt = typeof sdk.serverTimestamp === "function" ? sdk.serverTimestamp() : updatedAtIso;
+  await sdk.setDoc(sdk.doc(db, "subscriptions", docId), {
+    identifier: record.identifier,
+    email: record.email,
+    uid: record.uid,
+    plan: record.plan,
+    status: record.status,
+    expiresAt: record.expiresAt,
+    note: record.note,
+    updatedAt,
+    updatedBy: record.updatedBy
+  });
+  upsertLocalSubscription(record);
+  return record;
+}
+
+export async function removeRemoteSubscription(profile, id) {
+  assertAdmin(profile);
+  const docId = cleanString(id, 160);
+  if (!docId || docId.includes("/")) throw new Error("معرّف الاشتراك غير صالح.");
+  const { db, sdk } = await getAdminFirestore();
+  await sdk.deleteDoc(sdk.doc(db, "subscriptions", docId));
+  removeLocalSubscription(docId);
+}
+
+async function resolveSubscriptionOwner(db, sdk, identifier) {
+  if (identifier.includes("@")) {
+    try {
+      const directory = await sdk.getDoc(sdk.doc(db, "userDirectory", identifier));
+      if (directory.exists()) {
+        const uid = cleanString(directory.data()?.uid, 128);
+        if (uid) return { uid, email: identifier };
+      }
+    } catch (error) {
+      // نكمل بالبحث في ملفات المستخدمين.
+    }
+    try {
+      const usersQuery = sdk.query(
+        sdk.collection(db, "users"),
+        sdk.where("email", "==", identifier),
+        sdk.limit(1)
+      );
+      const matches = await sdk.getDocs(usersQuery);
+      const match = matches.docs[0];
+      if (match) return { uid: match.id, email: identifier };
+    } catch (error) {
+      // يبقى المعرّف بريديًا في مستند email:...
+    }
+    return { uid: "", email: identifier };
+  }
+  try {
+    const userDoc = await sdk.getDoc(sdk.doc(db, "users", identifier));
+    if (userDoc.exists()) return { uid: identifier, email: normalizeAdminEmail(userDoc.data()?.email || "") };
+  } catch (error) {
+    // يبقى المعرّف UID فقط.
+  }
+  return { uid: identifier, email: "" };
+}
+
+export async function setAdminUserBan(profile, uid, banned) {
+  const { db, sdk } = await getAdminFirestore();
+  const targetUid = String(uid || "").trim();
+  if (!targetUid || targetUid.length > 128 || targetUid === profile.uid) throw new Error("إجراء الحظر غير صالح.");
+
+  try {
+    const batch = sdk.writeBatch(db);
+    batch.set(sdk.doc(db, "users", targetUid), { isBanned: Boolean(banned) }, { merge: true });
+
+    const banRef = sdk.doc(db, "bannedUsers", targetUid);
+    if (banned) {
+      batch.set(banRef, {
+        uid: targetUid,
+        reason: "admin_action",
+        createdAt: sdk.serverTimestamp(),
+        createdBy: profile.uid
+      });
+    } else {
+      batch.delete(banRef);
+    }
+    await batch.commit();
+    return { uid: targetUid, banned: Boolean(banned) };
+  } catch (error) {
+    if (error.code === 'permission-denied') {
+      throw new Error("ليس لديك صلاحية للقيام بهذا الإجراء.");
+    }
+    throw error;
+  }
+}
+
+export async function deleteAdminUser(profile, uid) {
+  const { db, sdk } = await getAdminFirestore();
+  const targetUid = String(uid || "").trim();
+  if (!targetUid || targetUid.length > 128) throw new Error("معرّف المستخدم غير صالح.");
+  if (targetUid === profile.uid) throw new Error("لا يمكنك حذف حسابك أثناء الجلسة الحالية.");
+  
+  // حظر المستخدم أولاً وتحديث حالته
+  await sdk.setDoc(sdk.doc(db, "bannedUsers", targetUid), {
+    uid: targetUid,
+    reason: "admin_delete",
+    createdAt: sdk.serverTimestamp(),
+    createdBy: profile.uid
+  });
+  await sdk.setDoc(sdk.doc(db, "users", targetUid), { isBanned: true }, { merge: true });
+
+  // ملاحظة: الحذف الكامل للمستخدم والملفات يتطلب Firebase Admin SDK. 
+  // في الفرونت إند، سنكتفي بالحظر الشامل للمستخدم وتحديث حالته.
+  return { uid: targetUid, deleted: true, message: "تم حظر المستخدم ومنعه من الوصول." };
 }

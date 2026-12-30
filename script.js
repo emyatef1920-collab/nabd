@@ -24,7 +24,7 @@ import {
   readStoredAdminAllowlist,
   resolveAdminStatus,
   writeStoredAdminAllowlist
-} from "./admin/admin-config.js";
+} from "./public/admin/admin-config.js";
 import {
   ADMIN_UNAUTHORIZED_MESSAGE,
   AD_ELIGIBLE_VIEWS,
@@ -41,6 +41,7 @@ import {
   findSubscriptionForProfile,
   isSubscriptionActive,
   lessonOverrideKey,
+  toggleContentLock,
   loadRemoteAdminSettings,
   normalizeContentOverlay,
   normalizeSectionsConfig,
@@ -61,7 +62,8 @@ import {
   writeAdminContent,
   writeAdminSections,
   writeAdminSubscriptions
-} from "./admin/admin-service.js";
+} from "./public/admin/admin-service.js";
+
 import {
   adultCourses,
   childrenCourses,

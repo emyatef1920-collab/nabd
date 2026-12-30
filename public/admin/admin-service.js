@@ -580,3 +580,10 @@ export async function pushRemoteAllowlist(profile, allowlist) {
     updatedBy: profile.email || profile.uid || ""
   });
 }
+
+export async function pushRemoteRamadanEpisodes(profile, episodes) {
+  assertAdmin(profile);
+  const normalized = normalizeRamadanEpisodes(episodes);
+  await saveRemoteSiteSetting(profile, "ramadan", { episodes: normalized });
+  return normalized;
+}

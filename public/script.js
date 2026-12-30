@@ -25,6 +25,9 @@ import {
   resolveAdminStatus,
   writeStoredAdminAllowlist
 } from "./admin/admin-config.js";
+import * as adminService from "./admin/admin-service.js";
+console.log("AdminService exports:", Object.keys(adminService));
+
 import {
   ADMIN_UNAUTHORIZED_MESSAGE,
   AD_ELIGIBLE_VIEWS,

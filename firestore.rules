@@ -7,7 +7,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      return request.auth != null && (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) || request.auth.token.email == "emyatef1920@gmail.com");
     }
 
     function isBanned(uid) {
@@ -39,22 +39,26 @@ service cloud.firestore {
     }
 
     match /readings/{readingId} {
-      allow read: if activeUser() && !isBanned(request.auth.uid);
+      allow read: if activeUser() && !isBanned(request.auth.uid)
+        && (resource.data.isFree == true || exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)));
       allow write: if isAdmin();
     }
 
     match /ramadan_stories/{storyId} {
-      allow read: if activeUser() && !isBanned(request.auth.uid);
+      allow read: if activeUser() && !isBanned(request.auth.uid)
+        && (resource.data.isFree == true || exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)));
       allow write: if isAdmin();
     }
 
     match /sections/{sectionId} {
-      allow read: if activeUser() && !isBanned(request.auth.uid);
+      allow read: if activeUser() && !isBanned(request.auth.uid)
+        && (resource.data.isFree == true || exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)));
       allow write: if isAdmin();
     }
 
     match /ads/{adId} {
-      allow read: if activeUser() && !isBanned(request.auth.uid);
+      allow read: if activeUser() && !isBanned(request.auth.uid)
+        && (resource.data.isFree == true || exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)));
       allow write: if isAdmin();
     }
 

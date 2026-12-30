@@ -413,6 +413,7 @@ export function cacheRemoteAllowlist(allowlist) {
     updatedBy: allowlist.updatedBy || ""
   });
 }
+export async function toggleContentLock(profile, collectionName, docId, isFree) {
   assertAdmin(profile);
   const { db, sdk } = await getAdminFirestore();
   

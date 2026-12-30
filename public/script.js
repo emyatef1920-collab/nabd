@@ -4101,7 +4101,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             <span class="story-level">${escapeHtml(story.level)}</span>
             <div class="story-actions">
               <button class="read-story-btn" type="button" data-open-story="${escapeHtml(story.id)}" data-back-view="القصص" data-nav-view="القصص">اقرأ القصة</button>
-              ${appStore.getState().profile?.email === "emyatef1920@gmail.com" ? `
+              ${isAdminProfile(appStore.getState().profile) ? `
                 <button class="lock-toggle-btn" type="button" data-toggle-lock="${escapeHtml(story.id)}" data-collection="readings" data-is-free="${story.isFree ? 'false' : 'true'}" title="${story.isFree ? 'قفل القصة' : 'فتح القصة'}">
                   <i data-lucide="${story.isFree ? 'unlock' : 'lock'}"></i>
                 </button>

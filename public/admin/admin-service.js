@@ -404,10 +404,12 @@ export function assertAdmin(profile) {
   }
 }
 
-export function fetchAdminSession(profile) {
+export async function fetchAdminSession(profile) {
+  // بما أننا ألغينا Cloud Functions، نتحقق محليًا من صلاحية الأدمن
+  const isAdmin = isAdminProfile(profile);
   return {
-    isAdmin: isAdminProfile(profile),
-    source: isAdminProfile(profile) ? "local" : "none"
+    isAdmin: isAdmin,
+    source: isAdmin ? "local" : "none"
   };
 }
 
@@ -437,6 +439,21 @@ export async function toggleContentLock(profile, collectionName, docId, isFree) 
   });
   
   return { docId, isFree: Boolean(isFree) };
+}
+
+export async function fetchOwnSubscription(profile) {
+  if (!profile) return null;
+  const { db, sdk } = await getAdminFirestore();
+  const uid = cleanString(profile.uid, 128);
+  const email = normalizeAdminEmail(profile.email || "");
+  const candidates = [];
+  if (uid) candidates.push(["subscriptions", uid]);
+  if (email) candidates.push(["subscriptions", `email:${email}`]);
+  for (const path of candidates) {
+    const snapshot = await sdk.getDoc(sdk.doc(db, ...path));
+    if (snapshot.exists()) return normalizeSubscriptionRecord({ id: snapshot.id, ...snapshot.data() });
+  }
+  return findSubscriptionForProfile(profile);
 }
 
 /* ---------- المزامنة المباشرة مع Firestore (Client SDK) ---------- */

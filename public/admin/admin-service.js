@@ -558,3 +558,25 @@ export async function pushRemoteAdminSections(profile, config) {
   await saveRemoteSiteSetting(profile, "sections", normalized);
   return normalized;
 }
+
+export async function pushRemoteAllowlist(profile, allowlist) {
+  assertAdmin(profile);
+  const { db, sdk } = await getAdminFirestore();
+  const emails = [...new Set(splitAdminList(allowlist?.emails).filter((email) => ADMIN_EMAIL_PATTERN.test(normalizeAdminEmail(email))).map(normalizeAdminEmail))];
+  const uids = [...new Set(splitAdminList(allowlist?.uids).filter((uid) => ADMIN_UID_PATTERN.test(uid)).map(normalizeAdminUid))];
+  
+  await sdk.setDoc(sdk.doc(db, "adminConfig", "allowlist"), {
+    emails,
+    uids,
+    updatedAt: sdk.serverTimestamp(),
+    updatedBy: profile.email || profile.uid || "",
+    updatedByUid: profile.uid || ""
+  });
+  
+  return writeStoredAdminAllowlist({
+    emails,
+    uids,
+    updatedAt: new Date().toISOString(),
+    updatedBy: profile.email || profile.uid || ""
+  });
+}

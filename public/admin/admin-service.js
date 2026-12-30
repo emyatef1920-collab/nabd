@@ -404,9 +404,15 @@ export function assertAdmin(profile) {
   }
 }
 
-/* ---------- إدارة التحكم في المحتوى (القفل/الفتح) ---------- */
-
-export async function toggleContentLock(profile, collectionName, docId, isFree) {
+export function cacheRemoteAllowlist(allowlist) {
+  if (!allowlist || typeof allowlist !== "object") return readStoredAdminAllowlist();
+  return writeStoredAdminAllowlist({
+    emails: allowlist.emails,
+    uids: allowlist.uids,
+    updatedAt: allowlist.updatedAt || null,
+    updatedBy: allowlist.updatedBy || ""
+  });
+}
   assertAdmin(profile);
   const { db, sdk } = await getAdminFirestore();
   

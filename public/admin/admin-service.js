@@ -551,3 +551,10 @@ export async function pushRemoteAdminContent(profile, overlay) {
   await saveRemoteSiteSetting(profile, "content", normalized);
   return normalized;
 }
+
+export async function pushRemoteAdminSections(profile, config) {
+  assertAdmin(profile);
+  const normalized = normalizeSectionsConfig(config);
+  await saveRemoteSiteSetting(profile, "sections", normalized);
+  return normalized;
+}

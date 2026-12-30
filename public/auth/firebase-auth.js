@@ -69,7 +69,7 @@ export async function signInWithGoogle() {
   const { auth, sdk } = await getFirebaseAuth();
   const provider = new sdk.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  return sdk.signInWithPopup(auth, provider);
+  return sdk.signInWithRedirect(auth, provider);
 }
 
 export async function signInWithEmailPassword(email, password) {

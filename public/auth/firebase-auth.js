@@ -74,20 +74,11 @@ export async function signInWithGoogle() {
   const { auth, sdk } = await getFirebaseAuth();
   const provider = new sdk.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  return sdk.signInWithRedirect(auth, provider);
+  return sdk.signInWithPopup(auth, provider);
 }
 
 export async function handleRedirectResult() {
-  const { auth, sdk } = await getFirebaseAuth();
-  try {
-    const result = await sdk.getRedirectResult(auth);
-    if (result) {
-      console.log("Redirect login successful:", result.user.email);
-    }
-  } catch (error) {
-    console.error("Redirect login error:", error);
-    throw error;
-  }
+  // Not needed for popup
 }
 
 export function clearPhoneVerification() {

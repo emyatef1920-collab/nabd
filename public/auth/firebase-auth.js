@@ -11,7 +11,11 @@ let phoneConfirmationResult;
 async function getFirebaseAuth() {
   if (!firebaseAuthPromise) {
     firebaseAuthPromise = getFirebaseModule("firebase-auth")
-      .then(({ app, sdk }) => ({ auth: sdk.getAuth(app), sdk }));
+      .then(async ({ app, sdk }) => {
+        const auth = sdk.getAuth(app);
+        await sdk.setPersistence(auth, sdk.browserLocalPersistence);
+        return { auth, sdk };
+      });
   }
   return firebaseAuthPromise;
 }
@@ -65,11 +69,16 @@ export async function observeAuthState(onProfileChange, onError) {
   }, onError);
 }
 
-export async function signInWithGoogle() {
+export async function handleRedirectResult() {
   const { auth, sdk } = await getFirebaseAuth();
-  const provider = new sdk.GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: "select_account" });
-  return sdk.signInWithRedirect(auth, provider);
+  try {
+    const result = await sdk.getRedirectResult(auth);
+    if (result) {
+      console.log("Redirect result successful:", result.user.email);
+    }
+  } catch (error) {
+    console.error("Redirect result error:", error);
+  }
 }
 
 export async function signInWithEmailPassword(email, password) {

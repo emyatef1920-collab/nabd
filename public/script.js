@@ -10329,10 +10329,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (hasFirebaseConfig()) {
     authMessage.textContent = "جارٍ الاتصال بخدمة تسجيل الدخول...";
     try {
-      // 1. استدعاء معالجة نتيجة إعادة التوجيه أولاً
-      await handleRedirectResult();
-      
-      // 2. مراقبة حالة المصادقة
+      // مراقبة حالة المصادقة
       await observeAuthState(updateAuthenticatedUser, (error) => {
         authMessage.textContent = `تعذّر التحقق من جلسة الدخول: ${error.message}`;
         authMessage.classList.add("error");

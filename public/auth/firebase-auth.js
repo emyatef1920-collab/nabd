@@ -77,10 +77,6 @@ export async function signInWithGoogle() {
   return sdk.signInWithPopup(auth, provider);
 }
 
-export async function handleRedirectResult() {
-  // Not needed for popup
-}
-
 export function clearPhoneVerification() {
   phoneConfirmationResult = null;
   if (phoneRecaptchaVerifier) {

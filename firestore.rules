@@ -12,7 +12,65 @@ service cloud.firestore {
     }
 
     function isBanned(uid) {
-      return get(/databases/$(database)/documents/users/$(uid)).data.isBanned == true;
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      let banPath = /databases/$(database)/documents/bannedUsers/$(uid);
+      return exists(banPath)
+        || (exists(userPath)
+          && get(userPath).data.keys().hasAny(['isBanned'])
+          && get(userPath).data.isBanned == true);
+    }
+
+    function canUseChat() {
+      return activeUser() && !isBanned(request.auth.uid);
+    }
+
+    function validChatMessage(data, senderUid) {
+      return data.keys().hasOnly(['senderId', 'senderName', 'senderPhotoUrl', 'text', 'sentAt'])
+        && data.keys().hasAll(['senderId', 'senderName', 'senderPhotoUrl', 'text', 'sentAt'])
+        && data.senderId == senderUid
+        && data.senderName is string
+        && data.senderName.size() <= 200
+        && data.senderPhotoUrl is string
+        && data.senderPhotoUrl.size() <= 4096
+        && data.text is string
+        && data.text.size() > 0
+        && data.text.size() <= 2000
+        && data.sentAt == request.time;
+    }
+
+    function validFriendship(friendshipId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['members', 'requesterId', 'recipientId', 'status', 'createdAt'])
+        && data.keys().hasAll(['members', 'requesterId', 'recipientId', 'status', 'createdAt'])
+        && data.members is list
+        && data.members.size() == 2
+        && data.requesterId == request.auth.uid
+        && data.recipientId is string
+        && data.recipientId != request.auth.uid
+        && data.members.hasAll([request.auth.uid, data.recipientId])
+        && data.status == 'pending'
+        && data.createdAt == request.time
+        && (friendshipId == request.auth.uid + '__' + data.recipientId
+          || friendshipId == data.recipientId + '__' + request.auth.uid)
+        && exists(/databases/$(database)/documents/users/$(data.recipientId))
+        && !isBanned(data.recipientId)
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blocked/$(data.recipientId))
+        && !exists(/databases/$(database)/documents/users/$(data.recipientId)/blocked/$(request.auth.uid));
+    }
+
+    function acceptedFriendship(friendshipId) {
+      let friendshipPath = /databases/$(database)/documents/friendships/$(friendshipId);
+      let friendship = get(friendshipPath).data;
+      let otherUid = friendship.members[0] == request.auth.uid
+        ? friendship.members[1]
+        : friendship.members[0];
+      return exists(friendshipPath)
+        && friendship.status == 'accepted'
+        && friendship.members.size() == 2
+        && request.auth.uid in friendship.members
+        && !isBanned(otherUid)
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blocked/$(otherUid))
+        && !exists(/databases/$(database)/documents/users/$(otherUid)/blocked/$(request.auth.uid));
     }
 
     match /admins/{adminId} {
@@ -21,10 +79,101 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow get: if (request.auth.uid == uid || isAdmin()) && !isBanned(uid);
+      allow get: if isAdmin() || activeUser();
       allow list: if isAdmin();
-      allow create, update: if isAdmin() || (request.auth.uid == uid && !isBanned(uid) && request.resource.data.isBanned == resource.data.isBanned);
+      allow create: if isAdmin() || (
+        request.auth.uid == uid
+        && activeUser()
+        && !isBanned(uid)
+        && request.resource.data.keys().hasOnly(['displayName', 'photoUrl', 'email', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['displayName', 'photoUrl', 'updatedAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.photoUrl is string
+        && request.resource.data.photoUrl.size() <= 4096
+        && (!request.resource.data.keys().hasAny(['email'])
+          || request.resource.data.email == request.auth.token.email)
+        && request.resource.data.updatedAt == request.time
+      );
+      allow update: if isAdmin() || (
+        request.auth.uid == uid
+        && activeUser()
+        && !isBanned(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'photoUrl', 'email', 'updatedAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.photoUrl is string
+        && request.resource.data.photoUrl.size() <= 4096
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
+          || request.resource.data.email == request.auth.token.email)
+        && request.resource.data.updatedAt == request.time
+      );
       allow delete: if isAdmin();
+
+      match /blocked/{blockedUid} {
+        allow get, list: if canUseChat() && request.auth.uid == uid;
+        allow create, update: if canUseChat()
+          && request.auth.uid == uid
+          && blockedUid != uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow delete: if canUseChat() && request.auth.uid == uid;
+      }
+    }
+
+    match /userDirectory/{email} {
+      allow get: if canUseChat();
+      allow list: if isAdmin();
+      allow create, update: if canUseChat()
+        && request.auth.token.email_verified == true
+        && email == request.auth.token.email
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'displayName', 'updatedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin()
+        || (canUseChat() && resource.data.uid == request.auth.uid);
+    }
+
+    match /bannedUsers/{uid} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /adminConfig/{configId} {
+      allow get: if configId == 'allowlist' && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /publicMessages/{messageId} {
+      allow get, list: if canUseChat();
+      allow create: if canUseChat() && validChatMessage(request.resource.data, request.auth.uid);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /friendships/{friendshipId} {
+      allow get: if canUseChat() && request.auth.uid in resource.data.members;
+      allow list: if canUseChat() && request.auth.uid in resource.data.members;
+      allow create: if canUseChat() && validFriendship(friendshipId);
+      allow update: if canUseChat()
+        && request.auth.uid == resource.data.recipientId
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['accepted', 'rejected']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow get, list: if canUseChat() && acceptedFriendship(friendshipId);
+        allow create: if canUseChat()
+          && acceptedFriendship(friendshipId)
+          && validChatMessage(request.resource.data, request.auth.uid);
+        allow update, delete: if false;
+      }
     }
 
     match /lessons/{lessonId} {

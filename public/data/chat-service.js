@@ -44,7 +44,7 @@ export async function syncChatProfile(profile) {
   };
   if (email) payload.email = email;
   await firestore.setDoc(firestore.doc(db, "users", profile.uid), payload, { merge: true });
-  if (email) {
+  if (email && profile.emailVerified) {
     await firestore.setDoc(firestore.doc(db, "userDirectory", email), {
       uid: profile.uid,
       displayName,
@@ -92,10 +92,10 @@ export async function findUserByEmail(profile, email) {
   if (!directorySnap.exists()) throw new Error("لم يُعثر على حساب بهذا البريد الإلكتروني.");
   const targetUid = String(directorySnap.data()?.uid || "");
   if (!targetUid || targetUid === profile.uid) throw new Error("لم يُعثر على حساب متاح بهذا البريد.");
-  const banSnap = await firestore.getDoc(firestore.doc(db, "bannedUsers", targetUid));
-  if (banSnap.exists()) throw new Error("لم يُعثر على حساب متاح بهذا البريد.");
   const userSnap = await firestore.getDoc(firestore.doc(db, "users", targetUid));
-  if (!userSnap.exists()) throw new Error("لم يُعثر على حساب متاح بهذا البريد.");
+  if (!userSnap.exists() || userSnap.data()?.isBanned === true) {
+    throw new Error("لم يُعثر على حساب متاح بهذا البريد.");
+  }
   return {
     uid: targetUid,
     displayName: userSnap.data()?.displayName || directorySnap.data()?.displayName || normalizedEmail

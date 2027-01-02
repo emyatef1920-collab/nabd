@@ -43,6 +43,7 @@ async function toProfile(user, { forceRefresh = false } = {}) {
 
 export async function observeAuthState(onProfileChange, onError) {
   const { auth, sdk } = await getFirebaseAuth();
+  void sdk.getRedirectResult(auth).catch(onError);
   return sdk.onAuthStateChanged(auth, (user) => {
     if (!user) {
       onProfileChange(null);
@@ -74,7 +75,18 @@ export async function signInWithGoogle() {
   const { auth, sdk } = await getFirebaseAuth();
   const provider = new sdk.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  return sdk.signInWithPopup(auth, provider);
+  try {
+    return await sdk.signInWithPopup(auth, provider);
+  } catch (error) {
+    if ([
+      "auth/popup-blocked",
+      "auth/popup-closed-by-user",
+      "auth/web-storage-unsupported"
+    ].includes(error?.code)) {
+      return sdk.signInWithRedirect(auth, provider);
+    }
+    throw error;
+  }
 }
 
 export function clearPhoneVerification() {

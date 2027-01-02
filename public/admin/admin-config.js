@@ -124,7 +124,6 @@ export function getAdminAllowlist() {
 }
 
 export function resolveAdminStatus(profile) {
-  console.log("Admin Check:", { email: profile?.email, uid: profile?.uid });
   if (!profile || profile.isAnonymous) {
     return Object.freeze({ isAdmin: false, adminSource: "none" });
   }
@@ -137,17 +136,15 @@ export function resolveAdminStatus(profile) {
     return Object.freeze({ isAdmin: true, adminSource: "server" });
   }
   const allowlist = getAdminAllowlistDetails();
-  const status = { isAdmin: false, adminSource: "none" };
   const uid = normalizeAdminUid(profile.uid);
   if (uid && allowlist.uids.includes(uid)) {
-    status.isAdmin = true;
-    status.adminSource = "uid";
-  } else if (email && profile.emailVerified === true && allowlist.emails.includes(email)) {
-    status.isAdmin = true;
-    status.adminSource = "email";
+    return Object.freeze({ isAdmin: true, adminSource: "uid" });
   }
-  console.log("Admin Result:", status);
-  return Object.freeze(status);
+  const email = normalizeAdminEmail(profile.email);
+  if (email && profile.emailVerified === true && allowlist.emails.includes(email)) {
+    return Object.freeze({ isAdmin: true, adminSource: "email" });
+  }
+  return Object.freeze({ isAdmin: false, adminSource: "none" });
 }
 
 export function withAdminStatus(profile) {

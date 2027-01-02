@@ -7,6 +7,7 @@
     "stories:build": "node scripts/build-kids-story-batch.mjs",
     "lessons:sync": "node scripts/sync-lessons.js",
     "test:curriculum": "node --test scripts/curriculum-batch.test.js",
+    "test:admin-config": "node --test scripts/admin-config.test.mjs",
     "test:study-tutor": "node --test scripts/study-tutor.test.js",
     "test:speech": "node --test scripts/speech-synthesis.test.mjs",
     "test:download": "node --test scripts/story-download.test.mjs",

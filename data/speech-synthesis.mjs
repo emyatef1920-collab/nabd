@@ -11,9 +11,24 @@ function clearNativeKeepAlive() {
   nativeKeepAliveTimer = null;
 }
 
-export function findSpeechVoice(voices, language) {
+export const SPEECH_ACCENTS = Object.freeze({
+  default: Object.freeze({ label: "الصوت الافتراضي", locale: "ar", terms: [] }),
+  egyptian: Object.freeze({ label: "مصري", locale: "ar-EG", terms: ["ar-eg", "egypt", "egyptian", "مصر", "مصري"] }),
+  gulf: Object.freeze({ label: "خليجي", locale: "ar-SA", terms: ["ar-sa", "ar-ae", "ar-kw", "ar-bh", "ar-qa", "ar-om", "saudi", "gulf", "خليج", "خليجي"] }),
+  levantine: Object.freeze({ label: "شامي", locale: "ar-SY", terms: ["ar-sy", "ar-lb", "ar-jo", "ar-ps", "levant", "shami", "syria", "شامي"] })
+});
+
+export function findSpeechVoice(voices, language, accent = "default") {
   const normalizedLanguage = String(language || "").toLocaleLowerCase();
   const baseLanguage = normalizedLanguage.split("-")[0];
+  const profile = SPEECH_ACCENTS[accent] || SPEECH_ACCENTS.default;
+  if (profile.terms.length) {
+    const accented = voices.find((voice) => {
+      const haystack = `${String(voice.lang || "")} ${String(voice.name || "")}`.toLocaleLowerCase();
+      return profile.terms.some((term) => haystack.includes(String(term).toLocaleLowerCase()));
+    });
+    if (accented) return accented;
+  }
   return voices.find((voice) => String(voice.lang || "").toLocaleLowerCase() === normalizedLanguage) ||
     voices.find((voice) => String(voice.lang || "").toLocaleLowerCase().split("-")[0] === baseLanguage) ||
     null;
@@ -65,12 +80,20 @@ export function splitSpeechText(text, maxCharacters = maxUtteranceCharacters) {
 }
 
 export function buildFallbackSpeechUrls(text, language) {
-  const languageCode = String(language || "ar").trim().toLowerCase().split("-")[0] || "ar";
+  const languageCode = String(language || "ar").trim().toLowerCase() || "ar";
+  const baseLanguage = languageCode.split("-")[0];
   const encodedText = encodeURIComponent(text);
-  return [
+  const urls = [
     `https://code.responsivevoice.org/getvoice.php?t=${encodedText}&tl=${languageCode}&sv=g1&vn=&pitch=0.5&rate=0.5&vol=1`,
     `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${languageCode}&q=${encodedText}`
   ];
+  if (baseLanguage !== languageCode) {
+    urls.push(
+      `https://code.responsivevoice.org/getvoice.php?t=${encodedText}&tl=${baseLanguage}&sv=g1&vn=&pitch=0.5&rate=0.5&vol=1`,
+      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${baseLanguage}&q=${encodedText}`
+    );
+  }
+  return urls;
 }
 
 function stopFallbackAudio() {
@@ -168,10 +191,15 @@ export async function speakText(text, language, {
   rate = 1,
   chunkCharacters = maxUtteranceCharacters,
   fallbackChunkCharacters: fallbackChunkSize = fallbackChunkCharacters,
-  startTimeout = nativeStartTimeout
+  startTimeout = nativeStartTimeout,
+  accent = "default"
 } = {}) {
   const normalized = String(text).trim();
   if (!normalized) throw new Error("لا يوجد نص لتشغيله.");
+  const profile = SPEECH_ACCENTS[accent] || SPEECH_ACCENTS.default;
+  const playbackLanguage = String(language || "").toLocaleLowerCase().startsWith("ar")
+    ? profile.locale
+    : language;
 
   const request = ++activeRequest;
   clearNativeKeepAlive();
@@ -185,7 +213,7 @@ export async function speakText(text, language, {
   }
 
   const voices = hasNativeSynthesis && typeof synthesis.getVoices === "function" ? synthesis.getVoices() : [];
-  const voice = hasNativeSynthesis ? findSpeechVoice(voices, language) : null;
+  const voice = hasNativeSynthesis ? findSpeechVoice(voices, playbackLanguage, accent) : null;
 
   if (voice) {
     const chunks = splitSpeechText(normalized, chunkCharacters);
@@ -215,11 +243,11 @@ export async function speakText(text, language, {
         onError("لا يوجد نص لتشغيله.");
         return;
       }
-      playFallbackSpeech(audioChunks, language, request, { createAudio, onEnd, onError, rate: playbackRate });
+      playFallbackSpeech(audioChunks, playbackLanguage, request, { createAudio, onEnd, onError, rate: playbackRate });
     };
     chunks.forEach((chunk, index) => {
       const utterance = createUtterance(chunk);
-      utterance.lang = language;
+      utterance.lang = playbackLanguage;
       utterance.voice = voice;
       utterance.rate = playbackRate;
       utterance.onstart = () => {

@@ -2269,6 +2269,12 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="search"]):not([type=
 .lesson-card h3 { margin: 12px 0 6px; font-size: 18px; font-weight: 800; }
 .lesson-phrase { min-height: 26px; color: color-mix(in srgb, var(--text) 68%, var(--muted)); font-size: 15.5px; }
 .lesson-actions { flex-wrap: wrap; gap: 8px 10px; margin-top: 16px; }
+.content-access-indicator { display: inline-flex; align-items: center; gap: 5px; color: #47765e; font-size: 12px; }
+.content-access-indicator.is-locked { color: #a15f37; }
+.content-access-indicator > i { width: 16px; height: 16px; }
+.content-access-indicator .lock-toggle-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; }
+.content-access-indicator .lock-toggle-btn i { width: 15px; height: 15px; }
+.is-premium-locked { position: relative; }
 .soft-action {
   min-height: 38px; gap: 7px; padding: 0 13px;
   border: 1px solid var(--line); border-radius: 11px;

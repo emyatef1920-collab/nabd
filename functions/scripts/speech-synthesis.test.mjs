@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildFallbackSpeechUrls, findSpeechVoice, speakText, splitSpeechText, stopSpeaking } from "../../data/speech-synthesis.mjs";
+import {
+  buildFallbackSpeechUrls as buildPublicFallbackSpeechUrls,
+  findSpeechVoice as findPublicSpeechVoice
+} from "../../public/data/speech-synthesis.mjs";
 
 function createAudioMock(created) {
   const audio = {
@@ -36,6 +40,48 @@ test("selects the exact or base-language voice without crossing languages", () =
   ];
   assert.equal(findSpeechVoice(voices, "fr-FR"), voices[1]);
   assert.equal(findSpeechVoice(voices, "de-DE"), null);
+});
+
+test("selects Egyptian, Gulf, and Levantine voices when matching Arabic voices exist", () => {
+  const voices = [
+    { lang: "ar-SA", name: "Arabic Saudi" },
+    { lang: "ar-EG", name: "Arabic Egypt" },
+    { lang: "ar-SY", name: "Arabic Levant" }
+  ];
+  assert.equal(findSpeechVoice(voices, "ar-SA", "egyptian"), voices[1]);
+  assert.equal(findSpeechVoice(voices, "ar-SA", "gulf"), voices[0]);
+  assert.equal(findSpeechVoice(voices, "ar-SA", "levantine"), voices[2]);
+});
+
+test("uses dialect-specific Arabic fallback URLs before generic Arabic", () => {
+  const urls = buildFallbackSpeechUrls("مرحبًا", "ar-EG");
+  const publicUrls = buildPublicFallbackSpeechUrls("مرحبًا", "ar-EG");
+  assert.match(urls[0], /tl=ar-eg/);
+  assert.match(urls[1], /tl=ar-eg/);
+  assert.match(urls[2], /tl=ar&/);
+  assert.deepEqual(publicUrls, urls);
+  const egyptian = { lang: "ar-EG", name: "Arabic Egypt" };
+  assert.equal(findPublicSpeechVoice([egyptian], "ar-SA", "egyptian"), egyptian);
+});
+
+test("sets the selected regional locale for Arabic speech", async () => {
+  const spoken = [];
+  const egyptianVoice = { lang: "ar-EG", name: "Egyptian Arabic" };
+  await speakText("مرحبًا", "ar-SA", {
+    accent: "egyptian",
+    synthesis: {
+      speaking: false,
+      pending: false,
+      cancel() {},
+      getVoices() { return [{ lang: "ar-SA" }, egyptianVoice]; },
+      speak(utterance) { spoken.push(utterance); }
+    },
+    createUtterance: (text) => ({ text }),
+    startTimeout: 0
+  });
+  assert.equal(spoken[0].lang, "ar-EG");
+  assert.equal(spoken[0].voice, egyptianVoice);
+  spoken[0].onend();
 });
 
 test("splits long narration into bounded chunks without dropping text", () => {
@@ -218,7 +264,7 @@ test("moves to the next audio provider when a chunk fails to load", async () => 
 
 test("builds language-aware fallback URLs and rejects empty or unsupported speech", async () => {
   const urls = buildFallbackSpeechUrls("Bonjour", "fr-FR");
-  assert.equal(urls.length, 2);
+  assert.equal(urls.length, 4);
   assert.ok(urls.every((url) => url.includes("tl=fr")));
   await assert.rejects(() => speakText("   ", "ar-SA", { synthesis: null }), /لا يوجد نص/u);
   await assert.rejects(() => speakText("Hello", "en-US", { synthesis: null, allowFallback: false }), /غير مدعومة/u);

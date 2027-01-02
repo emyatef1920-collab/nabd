@@ -43,9 +43,16 @@ import {
   lessonOverrideKey,
   toggleContentLock,
   loadRemoteAdminSettings,
+  loadRemoteAdminAccess,
   normalizeContentOverlay,
   normalizeSectionsConfig,
   normalizeSubscriptionIdentifier,
+  normalizeAccessKey,
+  normalizeAccessSettings,
+  readAdminAccess,
+  setAdminAccessOverride,
+  writeAdminAccess,
+  pushRemoteAdminAccess,
   pushRemoteAdminContent,
   pushRemoteAdminSections,
   pushRemoteAllowlist,
@@ -199,6 +206,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   let adminContentOverlay = readAdminContent();
   let adminSectionsConfig = readAdminSections();
   let adminActiveTab = "users";
+  let adminAccessSettings = readAdminAccess();
+  let ownSubscription = null;
   let adminSubscriptionEditingId = "";
   let adminRamadanEditingId = "";
   let adminSessionRequestId = 0;
@@ -266,6 +275,44 @@ document.addEventListener("DOMContentLoaded", async () => {
     toast.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+  }
+
+  function getSpeechAccent() {
+    try {
+      const saved = localStorage.getItem("nabd:speech-accent");
+      return ["egyptian", "gulf", "levantine"].includes(saved) ? saved : "default";
+    } catch {
+      return "default";
+    }
+  }
+
+  function getContentAccessState(section, id, index, total) {
+    const key = normalizeAccessKey(section, id);
+    const override = adminAccessSettings.overrides?.[key];
+    if (override === "free") return { key, mode: "free", locked: false, accessible: true };
+    if (override === "locked") return { key, mode: "locked", locked: true, accessible: false };
+    const freeCount = Math.max(1, Math.ceil(Math.max(0, total) * 0.25));
+    const defaultFree = index >= 0 && index < freeCount;
+    const isPremium = ownSubscription?.plan === "premium" && isSubscriptionActive(ownSubscription);
+    return {
+      key,
+      mode: defaultFree ? "free" : "premium",
+      locked: !defaultFree && !isPremium && !isAdminProfile(appStore.getState().profile),
+      accessible: defaultFree || isPremium || isAdminProfile(appStore.getState().profile)
+    };
+  }
+
+  function renderContentAccessButton(section, id, index, total) {
+    const state = getContentAccessState(section, id, index, total);
+    const isAdmin = isAdminProfile(appStore.getState().profile);
+    const isLocked = state.locked;
+    return `<span class="content-access-indicator${isLocked ? " is-locked" : " is-free"}" title="${isLocked ? "للمشتركين المميزين" : "متاح مجانًا"}"><i data-lucide="${isLocked ? "lock-keyhole" : "unlock"}"></i>${isAdmin ? `<button class="lock-toggle-btn" type="button" data-admin-access-toggle="${escapeHtml(section)}|${escapeHtml(id)}" data-access-index="${index}" data-access-total="${total}" title="${isLocked ? "فتح هذا العنصر" : "قفل هذا العنصر"}" aria-label="${isLocked ? "فتح هذا العنصر" : "قفل هذا العنصر"}"><i data-lucide="${isLocked ? "unlock" : "lock"}"></i></button>` : ""}</span>`;
+  }
+
+  function renderReadingAccessControl(kind, item) {
+    const collection = kind === "stories" ? getStoryCollection() : getNovelCollection();
+    const index = collection.findIndex((entry) => entry.id === item.id);
+    return renderContentAccessButton(kind, item.id, index, collection.length);
   }
 
   function setAuthMessage(message, isError = false) {
@@ -601,6 +648,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     activeSpeakButton = button;
     setSpeakButtonState(button, true);
     void speakText(button.dataset.speak, button.dataset.language, {
+      accent: getSpeechAccent(),
       onError: (message) => {
         if (activeSpeakButton === button) resetSpeakButton(button);
         showToast(message);
@@ -1368,6 +1416,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     <div class="appearance-settings">
       <p class="appearance-hint">غيّر بين الوضع النهاري والليلي من هنا، واختر الخلفية من قسم الخلفيات.</p>
       <button class="soft-action" id="settingsThemeBtn" type="button">التبديل بين النهاري والليلي</button>
+    </div>
+    <div class="appearance-settings">
+      <h3>صوت الاستماع</h3>
+      <label>اختر اللهجة
+        <select id="speechAccentSelect">
+          <option value="default">الصوت الافتراضي</option>
+          <option value="egyptian">مصري</option>
+          <option value="gulf">خليجي</option>
+          <option value="levantine">شامي</option>
+        </select>
+      </label>
+      <p class="form-status" id="speechAccentStatus" role="status" aria-live="polite"></p>
     </div>
     <section class="pin-settings" id="pinSettings" data-admin-only aria-labelledby="pinSettingsTitle" hidden>
       <div class="pin-settings-head">
@@ -2292,6 +2352,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const banner = packagesView.querySelector("#packagesUserStatus");
     if (!banner) return;
     const profile = appStore.getState().profile;
+    ownSubscription = subscription;
     if (!profile) {
       banner.hidden = true;
       banner.innerHTML = "";
@@ -3200,6 +3261,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (window.lucide) window.lucide.createIcons();
   }
 
+  async function loadRemoteAccessSettings() {
+    if (!hasFirebaseConfig()) return;
+    const remote = await loadRemoteAdminAccess();
+    if (!remote) return;
+    adminAccessSettings = writeAdminAccess(remote);
+    refreshContentAfterAdminChange();
+  }
+
   async function loadRemoteSiteSettings() {
     if (!hasFirebaseConfig()) return;
     try {
@@ -3211,6 +3280,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       if (remote.sections) {
         adminSectionsConfig = writeAdminSections(remote.sections);
+        changed = true;
+      }
+      if (remote.access) {
+        adminAccessSettings = normalizeAccessSettings(remote.access);
+        writeAdminAccess(adminAccessSettings);
         changed = true;
       }
       if (Array.isArray(remote.ramadan)) {
@@ -6746,6 +6820,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const pauseAfter = isLast ? 900 : Math.max(800, RAMADAN_SEGMENT_PAUSE_MS);
     Promise.resolve()
       .then(() => speakText(segment, "ar-SA", {
+        accent: getSpeechAccent(),
         allowFallback: true,
         rate: RAMADAN_NARRATION_RATE,
         onEnd: () => finishSegment(pauseAfter),
@@ -7493,6 +7568,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   settingsView.querySelector("#settingsThemeBtn").addEventListener("click", () => {
     appStore.setTheme(appStore.getState().theme === "dark" ? "light" : "dark");
   });
+  const speechAccentSelect = settingsView.querySelector("#speechAccentSelect");
+  if (speechAccentSelect) {
+    speechAccentSelect.value = getSpeechAccent();
+    speechAccentSelect.addEventListener("change", () => {
+      try {
+        localStorage.setItem("nabd:speech-accent", speechAccentSelect.value);
+        settingsView.querySelector("#speechAccentStatus").textContent = "تم حفظ اللهجة وسيتم استخدامها عند الاستماع.";
+        showToast("تم حفظ لهجة الاستماع.");
+      } catch {
+        settingsView.querySelector("#speechAccentStatus").textContent = "تعذّر حفظ اختيار اللهجة على هذا الجهاز.";
+      }
+    });
+  }
   backgroundsView.addEventListener("click", (event) => {
     const button = event.target.closest("[data-background-choice]");
     if (!button) return;
@@ -7916,6 +8004,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyProfileMode(activeProfileMode);
   void verifyAdminSessionInBackground();
   void loadRemoteSiteSettings();
+  void loadRemoteAccessSettings().catch((error) => {
+    console.error("تعذّر تحميل إعدادات قفل المحتوى.", error);
+  });
 
   const quranApiBase = "https://api.alquran.cloud/v1";
   const quranCache = new Map();
@@ -8477,6 +8568,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (token !== tafsirRepeatToken) return;
       setTafsirRepeatStatus(`جارٍ قراءة التفسير — المرة ${formatAyahNumber(current)} من ${formatAyahNumber(count)}.`);
       void speakText(tafsir.text, "ar-SA", {
+        accent: getSpeechAccent(),
         onEnd: () => {
           if (token !== tafsirRepeatToken) return;
           remaining -= 1;

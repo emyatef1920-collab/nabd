@@ -43,9 +43,16 @@ import {
   lessonOverrideKey,
   toggleContentLock,
   loadRemoteAdminSettings,
+  loadRemoteAdminAccess,
   normalizeContentOverlay,
   normalizeSectionsConfig,
   normalizeSubscriptionIdentifier,
+  normalizeAccessKey,
+  normalizeAccessSettings,
+  readAdminAccess,
+  setAdminAccessOverride,
+  writeAdminAccess,
+  pushRemoteAdminAccess,
   pushRemoteAdminContent,
   pushRemoteAdminSections,
   pushRemoteAllowlist,
@@ -198,6 +205,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   let adminContentOverlay = readAdminContent();
   let adminSectionsConfig = readAdminSections();
   let adminActiveTab = "users";
+  let adminAccessSettings = readAdminAccess();
+  let ownSubscription = null;
   let adminSubscriptionEditingId = "";
   let adminRamadanEditingId = "";
   let adminSessionRequestId = 0;
@@ -265,6 +274,44 @@ document.addEventListener("DOMContentLoaded", async () => {
     toast.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+  }
+
+  function getSpeechAccent() {
+    try {
+      const saved = localStorage.getItem("nabd:speech-accent");
+      return ["egyptian", "gulf", "levantine"].includes(saved) ? saved : "default";
+    } catch {
+      return "default";
+    }
+  }
+
+  function getContentAccessState(section, id, index, total) {
+    const key = normalizeAccessKey(section, id);
+    const override = adminAccessSettings.overrides?.[key];
+    if (override === "free") return { key, mode: "free", locked: false, accessible: true };
+    if (override === "locked") return { key, mode: "locked", locked: true, accessible: false };
+    const freeCount = Math.max(1, Math.ceil(Math.max(0, total) * 0.25));
+    const defaultFree = index >= 0 && index < freeCount;
+    const isPremium = ownSubscription?.plan === "premium" && isSubscriptionActive(ownSubscription);
+    return {
+      key,
+      mode: defaultFree ? "free" : "premium",
+      locked: !defaultFree && !isPremium && !isAdminProfile(appStore.getState().profile),
+      accessible: defaultFree || isPremium || isAdminProfile(appStore.getState().profile)
+    };
+  }
+
+  function renderContentAccessButton(section, id, index, total) {
+    const state = getContentAccessState(section, id, index, total);
+    const isAdmin = isAdminProfile(appStore.getState().profile);
+    const isLocked = state.locked;
+    return `<span class="content-access-indicator${isLocked ? " is-locked" : " is-free"}" title="${isLocked ? "للمشتركين المميزين" : "متاح مجانًا"}"><i data-lucide="${isLocked ? "lock-keyhole" : "unlock"}"></i>${isAdmin ? `<button class="lock-toggle-btn" type="button" data-admin-access-toggle="${escapeHtml(section)}|${escapeHtml(id)}" data-access-index="${index}" data-access-total="${total}" title="${isLocked ? "فتح هذا العنصر" : "قفل هذا العنصر"}" aria-label="${isLocked ? "فتح هذا العنصر" : "قفل هذا العنصر"}"><i data-lucide="${isLocked ? "unlock" : "lock"}"></i></button>` : ""}</span>`;
+  }
+
+  function renderReadingAccessControl(kind, item) {
+    const collection = kind === "stories" ? getStoryCollection() : getNovelCollection();
+    const index = collection.findIndex((entry) => entry.id === item.id);
+    return renderContentAccessButton(kind, item.id, index, collection.length);
   }
 
   function setAuthMessage(message, isError = false) {
@@ -592,6 +639,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function handleSpeakButton(button) {
     if (!button) return;
+    if (button.dataset.accessSection
+      && !getContentAccessState(
+        button.dataset.accessSection,
+        button.dataset.accessId,
+        Number(button.dataset.accessIndex),
+        Number(button.dataset.accessTotal)
+      ).accessible) {
+      showToast("هذا الصوت متاح للمشتركين المميزين فقط.");
+      return;
+    }
     if (activeSpeakButton === button && button.classList.contains("is-speaking")) {
       stopActiveSpeech();
       return;
@@ -600,6 +657,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     activeSpeakButton = button;
     setSpeakButtonState(button, true);
     void speakText(button.dataset.speak, button.dataset.language, {
+      accent: getSpeechAccent(),
       onError: (message) => {
         if (activeSpeakButton === button) resetSpeakButton(button);
         showToast(message);
@@ -663,9 +721,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function downloadStory(kind, itemId) {
     const wantsNovel = kind === "novel";
+    const collection = wantsNovel ? getNovelCollection() : getStoryCollection();
+    const index = collection.findIndex((item) => item.id === itemId);
+    const section = wantsNovel ? "novels" : "stories";
+    if (!getContentAccessState(section, itemId, index, collection.length).accessible) {
+      throw new Error("التحميل متاح للمشتركين المميزين فقط.");
+    }
     const item = wantsNovel
-      ? hydrateNovel(await loadCompleteCurriculumItem(getNovelById(itemId, getNovelCollection())))
-      : await loadCompleteCurriculumItem(getStoryById(itemId, getStoryCollection()));
+      ? hydrateNovel(await loadCompleteCurriculumItem(getNovelById(itemId, collection)))
+      : await loadCompleteCurriculumItem(getStoryById(itemId, collection));
     if (!isNovelPublic(item)) {
       throw new Error(wantsNovel ? "هذه الرواية غير متاحة للتحميل." : "هذه القصة غير متاحة للتحميل.");
     }
@@ -1367,6 +1431,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     <div class="appearance-settings">
       <p class="appearance-hint">غيّر بين الوضع النهاري والليلي من هنا، واختر الخلفية من قسم الخلفيات.</p>
       <button class="soft-action" id="settingsThemeBtn" type="button">التبديل بين النهاري والليلي</button>
+    </div>
+    <div class="appearance-settings">
+      <h3>صوت الاستماع</h3>
+      <label>اختر اللهجة
+        <select id="speechAccentSelect">
+          <option value="default">الصوت الافتراضي</option>
+          <option value="egyptian">مصري</option>
+          <option value="gulf">خليجي</option>
+          <option value="levantine">شامي</option>
+        </select>
+      </label>
+      <p class="form-status" id="speechAccentStatus" role="status" aria-live="polite"></p>
     </div>
     <section class="pin-settings" id="pinSettings" data-admin-only aria-labelledby="pinSettingsTitle" hidden>
       <div class="pin-settings-head">
@@ -2291,6 +2367,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const banner = packagesView.querySelector("#packagesUserStatus");
     if (!banner) return;
     const profile = appStore.getState().profile;
+    ownSubscription = subscription;
     if (!profile) {
       banner.hidden = true;
       banner.innerHTML = "";
@@ -2332,7 +2409,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       upsertLocalSubscription(remote);
       renderPackagesUserStatus(remote);
     } else {
-      renderPackagesUserStatus(findSubscriptionForProfile(latest));
+      const cached = findSubscriptionForProfile(latest);
+      if (cached) removeLocalSubscription(cached.id);
+      renderPackagesUserStatus(null);
     }
   }
 
@@ -3217,6 +3296,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (window.lucide) window.lucide.createIcons();
   }
 
+  async function loadRemoteAccessSettings() {
+    if (!hasFirebaseConfig()) return;
+    const remote = await loadRemoteAdminAccess();
+    if (!remote) return;
+    adminAccessSettings = writeAdminAccess(remote);
+    refreshContentAfterAdminChange();
+  }
+
   async function loadRemoteSiteSettings() {
     if (!hasFirebaseConfig()) return;
     try {
@@ -3228,6 +3315,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       if (remote.sections) {
         adminSectionsConfig = writeAdminSections(remote.sections);
+        changed = true;
+      }
+      if (remote.access) {
+        adminAccessSettings = normalizeAccessSettings(remote.access);
+        writeAdminAccess(adminAccessSettings);
         changed = true;
       }
       if (Array.isArray(remote.ramadan)) {
@@ -3499,13 +3591,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         <span class="catalog-item-icon">${index + 1}</span>
         <div><h4>${escapeHtml(lesson.title)}</h4><p>${escapeHtml(lesson.content)}</p></div>
         <button class="catalog-open-btn" data-open-lesson="${escapeHtml(lesson.id)}" aria-label="فتح درس ${escapeHtml(lesson.title)}">افتح الدرس</button>
+        ${renderContentAccessButton(`lessons-${audience}`, lesson.id, index, level.lessons.length)}
       </article>
     `).join("");
-    const testCards = level.tests.map((test) => `
+    const testCards = level.tests.map((test, testIndex) => `
       <article class="catalog-item">
         <span class="catalog-item-icon"><i data-lucide="clipboard-check"></i></span>
         <div><h4>${escapeHtml(test.title)}</h4><p>${test.questions.length} سؤال</p></div>
         <button class="catalog-open-btn" data-open-test="${escapeHtml(test.id)}">ابدأ الاختبار</button>
+        ${renderContentAccessButton(`tests-${audience}`, test.id, testIndex, level.tests.length)}
       </article>
     `).join("");
         const storyCards = level.recommendedStories.map((storyId) => {
@@ -3525,6 +3619,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(`${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(languages.find((item) => item.id === story.languageId)?.speechCode || "ar-SA")}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع"><i data-lucide="volume-2"></i></button>
                 <button class="download-icon-btn" type="button" data-download-story="${escapeHtml(story.id)}" aria-label="تحميل ${escapeHtml(story.title)}" title="تحميل القصة"><i data-lucide="download"></i></button>
                 <button class="catalog-open-btn" data-open-story="${escapeHtml(story.id)}" data-back-view="تفاصيل المستوى" data-nav-view="${escapeHtml(rootView)}">افتح</button>
+                ${renderReadingAccessControl("stories", story)}
               </div>
             </div>
           </div>
@@ -3559,6 +3654,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(`${novel.title}. ${novel.summary || ""}`)}" data-language="${escapeHtml(languages.find((item) => item.id === novel.languageId)?.speechCode || "ar-SA")}" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع"><i data-lucide="volume-2"></i></button>
                 <button class="download-icon-btn" type="button" data-download-novel="${escapeHtml(novel.id)}" aria-label="تحميل ${escapeHtml(novel.title)}" title="تحميل الرواية"><i data-lucide="download"></i></button>
                 <button class="catalog-open-btn" data-open-novel="${escapeHtml(novel.id)}" data-back-view="تفاصيل المستوى" data-nav-view="${escapeHtml(rootView)}">${novel.generatedNovel ? "اقرأ" : "استكشف"}</button>
+                ${renderReadingAccessControl("novels", novel)}
               </div>
             </div>
           </div>
@@ -3597,6 +3693,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const { course, level } = getManagedCourseLevel(audience, languageId, levelId);
     const lesson = level.lessons.find((item) => item.id === lessonId);
     if (!lesson) throw new Error(`الدرس غير موجود في المستوى: ${lessonId}`);
+    const lessonIndex = level.lessons.findIndex((item) => item.id === lessonId);
+    const lessonAccess = getContentAccessState(`lessons-${audience}`, lessonId, lessonIndex, level.lessons.length);
+    if (!lessonAccess.accessible) throw new Error("هذا الدرس متاح للمشتركين المميزين فقط.");
     const language = languages.find((item) => item.id === languageId);
 
     lessonView.innerHTML = `
@@ -3626,6 +3725,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const { course, level } = getManagedCourseLevel(audience, languageId, levelId);
     const test = level.tests.find((item) => item.id === testId);
     if (!test) throw new Error(`الاختبار غير موجود في المستوى: ${testId}`);
+    const testIndex = level.tests.findIndex((item) => item.id === testId);
+    const testAccess = getContentAccessState(`tests-${audience}`, testId, testIndex, level.tests.length);
+    if (!testAccess.accessible) throw new Error("هذا الاختبار متاح للمشتركين المميزين فقط.");
     const questions = test.questions.map((question, index) => `
       <fieldset class="quiz-question">
         <legend>${index + 1}. ${escapeHtml(question.prompt)}</legend>
@@ -3687,7 +3789,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function openStory(storyId, backView, navView) {
     stopActiveSpeech();
-    const story = await loadCompleteCurriculumItem(getStoryById(storyId, getStoryCollection()));
+    const storyCollection = getStoryCollection();
+    const storyIndex = storyCollection.findIndex((item) => item.id === storyId);
+    const storyAccess = getContentAccessState("stories", storyId, storyIndex, storyCollection.length);
+    if (!storyAccess.accessible) {
+      throw new Error("هذا العنصر متاح للمشتركين المميزين فقط.");
+    }
+    const story = await loadCompleteCurriculumItem(getStoryById(storyId, storyCollection));
     if (!isNovelPublic(story)) {
       throw new Error("هذه القصة غير متاحة؛ يلزم توثيق الترخيص والمراجعة قبل العرض.");
     }
@@ -3742,8 +3850,14 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function openNovel(novelId, backView, navView) {
     stopActiveSpeech();
+    const novelCollection = getNovelCollection();
+    const novelIndex = novelCollection.findIndex((item) => item.id === novelId);
+    const novelAccess = getContentAccessState("novels", novelId, novelIndex, novelCollection.length);
+    if (!novelAccess.accessible) {
+      throw new Error("هذا العنصر متاح للمشتركين المميزين فقط.");
+    }
     const novel = hydrateNovel(
-      await loadCompleteCurriculumItem(getNovelById(novelId, getNovelCollection()))
+      await loadCompleteCurriculumItem(getNovelById(novelId, novelCollection))
     );
     if (!isNovelPublic(novel)) {
       throw new Error("هذه الرواية غير متاحة؛ يلزم توثيق الترخيص وتاريخ المراجعة أولًا.");
@@ -3838,15 +3952,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
 
     childrenView.querySelector("#kidsLessons").innerHTML = level.lessons.map((lesson, index) => `
-      <article class="lesson-card">
+      <article class="lesson-card${getContentAccessState("lessons-children", lesson.id, index, level.lessons.length).accessible ? "" : " is-premium-locked"}">
+        ${renderContentAccessButton("lessons-children", lesson.id, index, level.lessons.length)}
         <span class="lesson-emoji">${index === 0 ? "🪁" : "🎨"}</span>
         <span class="lesson-level">${escapeHtml(level.label)}</span>
         <h3>${escapeHtml(lesson.title)}</h3>
-        <p class="lesson-phrase" lang="${language.id}">${escapeHtml(lesson.content)}</p>
+        <p class="lesson-phrase" lang="${language.id}">${getContentAccessState("lessons-children", lesson.id, index, level.lessons.length).accessible ? escapeHtml(lesson.content) : "اشترك لفتح الدرس ومتابعة محتواه."}</p>
         <div class="lesson-actions">
-          <button class="soft-action" data-speak="${escapeHtml(lesson.content)}" data-language="${language.speechCode}"><i data-lucide="volume-2"></i> استمع</button>
+          ${getContentAccessState("lessons-children", lesson.id, index, level.lessons.length).accessible ? `<button class="soft-action" data-speak="${escapeHtml(lesson.content)}" data-language="${language.speechCode}"><i data-lucide="volume-2"></i> استمع</button>` : ""}
           <button class="soft-action" data-open-lesson="${escapeHtml(lesson.id)}" aria-label="فتح الدرس"><i data-lucide="book-open"></i> افتح الدرس</button>
-          <button class="soft-action" data-record><i data-lucide="mic"></i> سجّل صوتك</button>
+          ${getContentAccessState("lessons-children", lesson.id, index, level.lessons.length).accessible ? `<button class="soft-action" data-record><i data-lucide="mic"></i> سجّل صوتك</button>` : ""}
         </div>
         <div class="recording-result"></div>
       </article>
@@ -3870,6 +3985,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       ? novelsForKids.map((novel) => {
         const pagesCount = novel.pageCount || 100;
         const sentencesCount = novel.sentencesPerPage || 50;
+        const collection = getNovelCollection();
+        const accessIndex = collection.findIndex((item) => item.id === novel.id);
+        const access = getContentAccessState("novels", novel.id, accessIndex, collection.length);
         const listenText = `${novel.title}. ${novel.summary || ""}`;
         return `
           <article class="kids-novel-card">
@@ -3881,7 +3999,8 @@ document.addEventListener("DOMContentLoaded", async () => {
               <p class="kids-novel-meta"><i data-lucide="book-open"></i> ${pagesCount} صفحة · ${sentencesCount} جملة في كل صفحة</p>
               <div class="kids-novel-actions">
                 <button class="soft-action" type="button" data-open-novel="${escapeHtml(novel.id)}" data-back-view="تعلم الأطفال" data-nav-view="تعلم الأطفال"><i data-lucide="book-open"></i> اقرأ الرواية</button>
-                <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(listenText)}" data-language="ar-SA" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع إلى الرواية"><i data-lucide="volume-2"></i></button>
+                ${renderContentAccessButton("novels", novel.id, accessIndex, collection.length)}
+                ${access.accessible ? `<button class="listen-icon-btn" type="button" data-speak="${escapeHtml(listenText)}" data-language="ar-SA" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع إلى الرواية"><i data-lucide="volume-2"></i></button>` : ""}
                 <button class="download-icon-btn" type="button" data-download-novel="${escapeHtml(novel.id)}" aria-label="تحميل ${escapeHtml(novel.title)}" title="تحميل الرواية"><i data-lucide="download"></i></button>
               </div>
             </div>
@@ -4084,14 +4203,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     storiesView.querySelector("#curriculumStoriesStatus").textContent = curriculumLoadError
       ? curriculumLoadError
       : "";
-    const filteredStories = getStoryCollection().filter((story) =>
-      isNovelPublic(story) &&
+    const allStories = getStoryCollection().filter(isNovelPublic);
+    const filteredStories = allStories.filter((story) =>
       (state.languages.stories === "all" || story.languageId === state.languages.stories) &&
       (state.storyAudience === "all" || story.audience === state.storyAudience)
     );
     const list = storiesView.querySelector("#storyList");
     list.innerHTML = filteredStories.length
-      ? filteredStories.map((story) => `
+      ? filteredStories.map((story) => {
+        const index = allStories.findIndex((item) => item.id === story.id);
+        const access = getContentAccessState("stories", story.id, index, allStories.length);
+        return `
         <article class="story-card">
           <div class="story-cover">${escapeHtml(story.cover)}</div>
           <div class="story-copy">
@@ -4100,22 +4222,17 @@ document.addEventListener("DOMContentLoaded", async () => {
             <p>${escapeHtml(story.summary)}</p>
             <span class="story-level">${escapeHtml(story.level)}</span>
             <div class="story-actions">
-              <button class="read-story-btn" type="button" data-open-story="${escapeHtml(story.id)}" data-back-view="القصص" data-nav-view="القصص">اقرأ القصة</button>
+              <button class="read-story-btn" type="button" data-open-story="${escapeHtml(story.id)}" data-back-view="القصص" data-nav-view="القصص">${access.accessible ? "اقرأ القصة" : "اشترك للقراءة"}</button>
               
-              ${story.isFree !== true ? '<i data-lucide="lock" title="محتوى مقفل"></i>' : ''}
-
-              ${isAdminProfile(appStore.getState().profile) ? `
-                <button class="lock-toggle-btn" type="button" data-toggle-lock="${escapeHtml(story.id)}" data-collection="readings" data-is-free="${story.isFree === true ? 'false' : 'true'}" title="${story.isFree === true ? 'قفل القصة' : 'فتح القصة'}">
-                  <i data-lucide="${story.isFree === true ? 'unlock' : 'lock'}"></i>
-                </button>
-              ` : ""}
+              ${renderContentAccessButton("stories", story.id, index, allStories.length)}
               
-              <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(story.text || `${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(languages.find((item) => item.id === story.languageId)?.speechCode || "ar-SA")}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع إلى القصة"><i data-lucide="volume-2"></i></button>
+              ${access.accessible ? `<button class="listen-icon-btn" type="button" data-access-section="stories" data-access-id="${escapeHtml(story.id)}" data-access-index="${index}" data-access-total="${allStories.length}" data-speak="${escapeHtml(story.text || `${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(languages.find((item) => item.id === story.languageId)?.speechCode || "ar-SA")}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع إلى القصة"><i data-lucide="volume-2"></i></button>` : ""}
               <button class="download-icon-btn" type="button" data-download-story="${escapeHtml(story.id)}" aria-label="تحميل ${escapeHtml(story.title)}" title="تحميل القصة"><i data-lucide="download"></i></button>
             </div>
           </div>
         </article>
-      `).join("")
+      `;
+      }).join("")
       : `<p class="empty-state">لا توجد قصص مطابقة لهذه الخيارات حاليًا.</p>`;
     if (window.lucide) window.lucide.createIcons();
   }
@@ -4165,6 +4282,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           const pagesCount = novel.pageCount || 0;
           const sentencesCount = novel.sentencesPerPage || 0;
           const genre = adultNovelGenres.find((item) => item.id === novel.genre);
+          const novelCollection = getNovelCollection();
+          const accessIndex = novelCollection.findIndex((item) => item.id === novel.id);
+          const access = getContentAccessState("novels", novel.id, accessIndex, novelCollection.length);
           return `
             <article class="tales-card tales-card--adult" data-tales-genre-card="${escapeHtml(novel.genre || "")}">
               <div class="tales-cover tales-cover--${escapeHtml(novel.genre || "adult")}" aria-hidden="true">${escapeHtml(novel.cover || "📖")}</div>
@@ -4175,7 +4295,8 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <p class="tales-meta"><i data-lucide="book-open"></i> ${pagesCount} صفحة · ${sentencesCount} جملة في كل صفحة</p>
                 <div class="tales-actions">
                   <button class="soft-action" type="button" data-open-novel="${escapeHtml(novel.id)}" data-back-view="مكتبة الحكايات" data-nav-view="مكتبة الحكايات"><i data-lucide="book-open"></i> اقرأ الرواية</button>
-                  <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(`${novel.title}. ${novel.summary || ""}`)}" data-language="ar-SA" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع إلى الرواية"><i data-lucide="volume-2"></i></button>
+                  ${renderContentAccessButton("novels", novel.id, accessIndex, novelCollection.length)}
+                  ${access.accessible ? `<button class="listen-icon-btn" type="button" data-speak="${escapeHtml(`${novel.title}. ${novel.summary || ""}`)}" data-language="ar-SA" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع إلى الرواية"><i data-lucide="volume-2"></i></button>` : ""}
                   <button class="download-icon-btn" type="button" data-download-novel="${escapeHtml(novel.id)}" aria-label="تحميل ${escapeHtml(novel.title)}" title="تحميل الرواية"><i data-lucide="download"></i></button>
                 </div>
               </div>
@@ -4197,6 +4318,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       : "لا توجد حكايات أطفال منشورة بعد.";
     const storyCards = kidsStories.map((story) => {
       const speechCode = languages.find((item) => item.id === story.languageId)?.speechCode || "ar-SA";
+      const storyCollection = getStoryCollection();
+      const accessIndex = storyCollection.findIndex((item) => item.id === story.id);
+      const access = getContentAccessState("stories", story.id, accessIndex, storyCollection.length);
       return `
         <article class="tales-card tales-card--kids">
           <div class="tales-cover tales-cover--kids" aria-hidden="true">${escapeHtml(story.cover || "📖")}</div>
@@ -4207,7 +4331,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             <p class="tales-meta"><i data-lucide="book-open"></i> ${escapeHtml(story.level || "قراءة قصصية")}</p>
             <div class="tales-actions">
               <button class="soft-action" type="button" data-open-story="${escapeHtml(story.id)}" data-back-view="مكتبة الحكايات" data-nav-view="مكتبة الحكايات"><i data-lucide="book-open"></i> اقرأ القصة</button>
-              <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(story.text || `${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(speechCode)}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع إلى القصة"><i data-lucide="volume-2"></i></button>
+              ${renderContentAccessButton("stories", story.id, accessIndex, storyCollection.length)}
+              ${access.accessible ? `<button class="listen-icon-btn" type="button" data-access-section="stories" data-access-id="${escapeHtml(story.id)}" data-access-index="${accessIndex}" data-access-total="${storyCollection.length}" data-speak="${escapeHtml(story.text || `${story.title}. ${story.summary || ""}`)}" data-language="${escapeHtml(speechCode)}" aria-label="استمع إلى ${escapeHtml(story.title)}" title="استمع إلى القصة"><i data-lucide="volume-2"></i></button>` : ""}
               <button class="download-icon-btn" type="button" data-download-story="${escapeHtml(story.id)}" aria-label="تحميل ${escapeHtml(story.title)}" title="تحميل القصة"><i data-lucide="download"></i></button>
             </div>
           </div>
@@ -4218,6 +4343,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       const pagesCount = novel.pageCount || 0;
       const sentencesCount = novel.sentencesPerPage || 0;
       const speechCode = languages.find((item) => item.id === novel.languageId)?.speechCode || "ar-SA";
+      const novelCollection = getNovelCollection();
+      const accessIndex = novelCollection.findIndex((item) => item.id === novel.id);
+      const access = getContentAccessState("novels", novel.id, accessIndex, novelCollection.length);
       return `
         <article class="tales-card tales-card--kids">
           <div class="tales-cover tales-cover--kids" aria-hidden="true">${escapeHtml(novel.cover || "📖")}</div>
@@ -4228,7 +4356,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             <p class="tales-meta"><i data-lucide="book-open"></i> ${pagesCount ? `${pagesCount} صفحة · ${sentencesCount} جملة في كل صفحة` : "رواية قصيرة"}</p>
             <div class="tales-actions">
               <button class="soft-action" type="button" data-open-novel="${escapeHtml(novel.id)}" data-back-view="مكتبة الحكايات" data-nav-view="مكتبة الحكايات"><i data-lucide="book-open"></i> اقرأ الرواية</button>
-              <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(`${novel.title}. ${novel.summary || ""}`)}" data-language="${escapeHtml(speechCode)}" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع إلى الرواية"><i data-lucide="volume-2"></i></button>
+              ${renderContentAccessButton("novels", novel.id, accessIndex, novelCollection.length)}
+              ${access.accessible ? `<button class="listen-icon-btn" type="button" data-speak="${escapeHtml(`${novel.title}. ${novel.summary || ""}`)}" data-language="${escapeHtml(speechCode)}" aria-label="استمع إلى ${escapeHtml(novel.title)}" title="استمع إلى الرواية"><i data-lucide="volume-2"></i></button>` : ""}
               <button class="download-icon-btn" type="button" data-download-novel="${escapeHtml(novel.id)}" aria-label="تحميل ${escapeHtml(novel.title)}" title="تحميل الرواية"><i data-lucide="download"></i></button>
             </div>
           </div>
@@ -6774,6 +6903,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const pauseAfter = isLast ? 900 : Math.max(800, RAMADAN_SEGMENT_PAUSE_MS);
     Promise.resolve()
       .then(() => speakText(segment, "ar-SA", {
+        accent: getSpeechAccent(),
         allowFallback: true,
         rate: RAMADAN_NARRATION_RATE,
         onEnd: () => finishSegment(pauseAfter),
@@ -7521,6 +7651,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   settingsView.querySelector("#settingsThemeBtn").addEventListener("click", () => {
     appStore.setTheme(appStore.getState().theme === "dark" ? "light" : "dark");
   });
+  const speechAccentSelect = settingsView.querySelector("#speechAccentSelect");
+  if (speechAccentSelect) {
+    speechAccentSelect.value = getSpeechAccent();
+    speechAccentSelect.addEventListener("change", () => {
+      try {
+        localStorage.setItem("nabd:speech-accent", speechAccentSelect.value);
+        settingsView.querySelector("#speechAccentStatus").textContent = "تم حفظ اللهجة وسيتم استخدامها عند الاستماع.";
+        showToast("تم حفظ لهجة الاستماع.");
+      } catch {
+        settingsView.querySelector("#speechAccentStatus").textContent = "تعذّر حفظ اختيار اللهجة على هذا الجهاز.";
+      }
+    });
+  }
   backgroundsView.addEventListener("click", (event) => {
     const button = event.target.closest("[data-background-choice]");
     if (!button) return;
@@ -7944,6 +8087,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyProfileMode(activeProfileMode);
   void verifyAdminSessionInBackground();
   void loadRemoteSiteSettings();
+  void loadRemoteAccessSettings().catch((error) => {
+    console.error("تعذّر تحميل إعدادات قفل المحتوى.", error);
+  });
 
   const quranApiBase = "https://api.alquran.cloud/v1";
   const quranCache = new Map();
@@ -8505,6 +8651,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (token !== tafsirRepeatToken) return;
       setTafsirRepeatStatus(`جارٍ قراءة التفسير — المرة ${formatAyahNumber(current)} من ${formatAyahNumber(count)}.`);
       void speakText(tafsir.text, "ar-SA", {
+        accent: getSpeechAccent(),
         onEnd: () => {
           if (token !== tafsirRepeatToken) return;
           remaining -= 1;
@@ -10083,7 +10230,29 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.addEventListener("click", async (event) => {
     if (!searchBox.contains(event.target)) closeSearchPanel();
-    
+
+    const accessBtn = event.target.closest("[data-admin-access-toggle]");
+    if (accessBtn) {
+      event.preventDefault();
+      const profile = appStore.getState().profile;
+      if (!requireAdminAction()) return;
+      const [section, ...idParts] = accessBtn.dataset.adminAccessToggle.split("|");
+      const id = idParts.join("|");
+      const index = Number(accessBtn.dataset.accessIndex);
+      const total = Number(accessBtn.dataset.accessTotal);
+      const state = getContentAccessState(section, id, index, total);
+      const nextMode = state.mode === "locked" || state.mode === "premium" ? "free" : "locked";
+      adminAccessSettings = setAdminAccessOverride(adminAccessSettings, section, id, nextMode);
+      try {
+        await pushRemoteAdminAccess(profile, adminAccessSettings);
+        showToast(nextMode === "locked" ? "تم قفل العنصر." : "تم فتح العنصر للمجانيين.");
+      } catch (error) {
+        showToast(`تم الحفظ على هذا الجهاز فقط: ${error.message}`);
+      }
+      refreshContentAfterAdminChange();
+      return;
+    }
+
     const lockBtn = event.target.closest(".lock-toggle-btn");
     if (lockBtn) {
       const docId = lockBtn.dataset.toggleLock;
@@ -10118,12 +10287,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   let previousProfile;
+  let accessSubscriptionRequest = 0;
   appStore.subscribe((state) => {
     document.body.classList.toggle("theme-dark", state.theme === "dark");
     document.body.dataset.background = state.background;
     document.getElementById("adminNavItem").hidden = !isAdminProfile(state.profile);
     if (state.profile !== previousProfile) {
       previousProfile = state.profile;
+      const requestId = ++accessSubscriptionRequest;
+      ownSubscription = findSubscriptionForProfile(state.profile);
       document.body.classList.toggle("authenticated", Boolean(state.profile));
       profileForm.elements.displayName.value = state.profile?.name || "";
       profileForm.elements.email.value = state.profile?.email || "";
@@ -10131,6 +10303,26 @@ document.addEventListener("DOMContentLoaded", async () => {
         state.profile?.photoUrl || document.getElementById("profilePhoto").src;
       renderMessages();
       syncAdminAccess();
+      if (state.profile && !state.profile.isAnonymous && hasFirebaseConfig()) {
+        void fetchOwnSubscription(state.profile).then((subscription) => {
+          if (requestId !== accessSubscriptionRequest || appStore.getState().profile?.uid !== state.profile.uid) return;
+          ownSubscription = subscription || findSubscriptionForProfile(state.profile);
+          if (subscription) {
+            ownSubscription = upsertLocalSubscription(subscription);
+          } else {
+            const cached = findSubscriptionForProfile(state.profile);
+            if (cached) removeLocalSubscription(cached.id);
+            ownSubscription = null;
+          }
+          refreshContentAfterAdminChange();
+          if (appStore.getState().activeView === "الباقات والاشتراكات") {
+            renderPackagesUserStatus(ownSubscription);
+          }
+        }).catch((error) => {
+          console.error("تعذّر التحقق من اشتراك المستخدم.", error);
+          showToast("تعذّر التحقق من الاشتراك؛ تمت إتاحة المحتوى المجاني فقط.");
+        });
+      }
       if (state.activeView === "الباقات والاشتراكات") void renderPackagesSubscriptionStatus();
       if (state.activeView === "لوحة الإدارة") openAdminPanel();
     }

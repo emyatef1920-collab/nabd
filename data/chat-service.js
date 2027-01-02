@@ -231,7 +231,7 @@ export async function listAdminUsers(profile, pageToken) {
       displayName: data.displayName || "",
       isAdmin: allowUids.has(docItem.id)
         || adminUids.has(docItem.id)
-        || Boolean(email && (email === "emyatef208523@gmail.com" || allowEmails.has(email) || adminEmails.has(email))),
+        || Boolean(email && (email === "emyatef1920@gmail.com" || allowEmails.has(email) || adminEmails.has(email))),
       disabled: false,
       banned: bannedUids.has(docItem.id)
     };

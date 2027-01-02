@@ -15,6 +15,7 @@ import {
 const CONTENT_STORAGE_KEY = "nabd.admin.content.v1";
 const SECTIONS_STORAGE_KEY = "nabd.admin.sections.v1";
 const SUBSCRIPTIONS_STORAGE_KEY = "nabd.admin.subscriptions.v1";
+const ACCESS_STORAGE_KEY = "nabd.admin.access.v1";
 
 export const ADMIN_UNAUTHORIZED_MESSAGE = "غير مصرح: هذه العملية تتطلب صلاحية أدمن.";
 
@@ -41,6 +42,56 @@ export const SECTION_VISIBILITY_OPTIONS = Object.freeze([
 export const PROTECTED_SECTION_VIEWS = Object.freeze(["الرئيسية", "الإعدادات", "لوحة الإدارة", "إدارة المكتبة"]);
 export const AD_ELIGIBLE_VIEWS = Object.freeze(["التأسيس", "تعلم الأطفال", "تعلم الكبار", "القصص", "مكتبة الحكايات", "كارتونات رمضانية"]);
 export const AD_EXCLUDED_VIEWS = Object.freeze(["القرآن والأذكار", "قصص الأنبياء والرسل"]);
+
+export function normalizeAccessKey(section, id) {
+  return `${cleanId(section, 80)}:${cleanId(id, 160)}`;
+}
+
+export function emptyAccessSettings() {
+  return { freeRatio: 0.25, overrides: {} };
+}
+
+export function normalizeAccessSettings(raw) {
+  const settings = emptyAccessSettings();
+  if (!raw || typeof raw !== "object") return settings;
+  settings.freeRatio = 0.25;
+  for (const [key, mode] of Object.entries(raw.overrides || {})) {
+    const normalizedKey = cleanId(key, 241);
+    if (normalizedKey && (mode === "free" || mode === "locked")) {
+      settings.overrides[normalizedKey] = mode;
+    }
+  }
+  return settings;
+}
+
+export function readAdminAccess() {
+  return normalizeAccessSettings(safeReadJson(ACCESS_STORAGE_KEY, null));
+}
+
+export function writeAdminAccess(settings) {
+  const normalized = normalizeAccessSettings(settings);
+  safeWriteJson(ACCESS_STORAGE_KEY, normalized);
+  return normalized;
+}
+
+export function setAdminAccessOverride(settings, section, id, mode) {
+  const normalized = normalizeAccessSettings(settings);
+  const key = normalizeAccessKey(section, id);
+  if (mode === "free" || mode === "locked") normalized.overrides[key] = mode;
+  else delete normalized.overrides[key];
+  return writeAdminAccess(normalized);
+}
+
+export function isContentAccessAllowed(settings, section, id, index, total, subscription = null, isAdmin = false) {
+  if (isAdmin) return true;
+  const key = normalizeAccessKey(section, id);
+  const override = normalizeAccessSettings(settings).overrides?.[key];
+  if (override === "free") return true;
+  if (override === "locked") return false;
+  const freeCount = Math.max(1, Math.ceil(Math.max(0, Number(total) || 0) * 0.25));
+  if (index >= 0 && index < freeCount) return true;
+  return subscription?.plan === "premium" && isSubscriptionActive(subscription);
+}
 
 function safeReadJson(key, fallback) {
   try {
@@ -476,16 +527,24 @@ async function getAdminFirestore() {
 
 export async function loadRemoteAdminSettings() {
   const { db, sdk } = await getAdminFirestore();
-  const [contentSnap, sectionsSnap, ramadanSnap] = await Promise.all([
+  const [contentSnap, sectionsSnap, ramadanSnap, accessSnap] = await Promise.all([
     sdk.getDoc(sdk.doc(db, "siteSettings", "content")),
     sdk.getDoc(sdk.doc(db, "siteSettings", "sections")),
-    sdk.getDoc(sdk.doc(db, "siteSettings", "ramadan"))
+    sdk.getDoc(sdk.doc(db, "siteSettings", "ramadan")),
+    sdk.getDoc(sdk.doc(db, "siteSettings", "access"))
   ]);
   return {
     content: contentSnap.exists() ? normalizeContentOverlay(contentSnap.data()) : null,
     sections: sectionsSnap.exists() ? normalizeSectionsConfig(sectionsSnap.data()) : null,
-    ramadan: ramadanSnap.exists() ? normalizeRamadanSetting(ramadanSnap.data()) : null
+    ramadan: ramadanSnap.exists() ? normalizeRamadanSetting(ramadanSnap.data()) : null,
+    access: accessSnap.exists() ? normalizeAccessSettings(accessSnap.data()) : null
   };
+}
+
+export async function loadRemoteAdminAccess() {
+  const { db, sdk } = await getAdminFirestore();
+  const snapshot = await sdk.getDoc(sdk.doc(db, "siteSettings", "access"));
+  return snapshot.exists() ? normalizeAccessSettings(snapshot.data()) : null;
 }
 
 async function saveRemoteSiteSetting(profile, kind, payload) {
@@ -509,6 +568,13 @@ export async function pushRemoteAdminSections(profile, config) {
   const normalized = normalizeSectionsConfig(config);
   await saveRemoteSiteSetting(profile, "sections", normalized);
   return normalized;
+}
+
+export async function pushRemoteAdminAccess(profile, settings) {
+  assertAdmin(profile);
+  const normalized = normalizeAccessSettings(settings);
+  await saveRemoteSiteSetting(profile, "access", normalized);
+  return writeAdminAccess(normalized);
 }
 
 export async function pushRemoteAllowlist(profile, allowlist) {

@@ -1,6 +1,6 @@
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UID_PATTERN = /^[A-Za-z0-9_-]{6,128}$/;
-const STATIC_ADMIN_EMAILS = ["emyatef208523@gmail.com"];
+const STATIC_ADMIN_EMAILS = ["emyatef1920@gmail.com"];
 
 function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();

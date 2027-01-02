@@ -12,6 +12,18 @@ const {
 } = require("../study-tutor");
 const { HttpsError } = require("firebase-functions/v2/https");
 
+test("content access keeps 25 percent free and unlocks the rest for active premium subscriptions", async () => {
+  const { isContentAccessAllowed } = await import("../../admin/admin-service.js");
+  const settings = { freeRatio: 0.25, overrides: {} };
+  assert.equal(isContentAccessAllowed(settings, "stories", "one", 0, 4), true);
+  assert.equal(isContentAccessAllowed(settings, "stories", "two", 1, 4), false);
+  assert.equal(isContentAccessAllowed(settings, "stories", "two", 1, 8), true);
+  assert.equal(isContentAccessAllowed(settings, "stories", "three", 2, 4), false);
+  assert.equal(isContentAccessAllowed(settings, "stories", "three", 2, 4, { plan: "premium", status: "active" }), true);
+  assert.equal(isContentAccessAllowed({ overrides: { "stories:three": "locked" } }, "stories", "three", 0, 4, { plan: "premium", status: "active" }), false);
+  assert.equal(isContentAccessAllowed({ overrides: { "stories:three": "free" } }, "stories", "three", 2, 4), true);
+});
+
 test("lesson sync creates unique published lesson documents for both audiences", () => {
   const documents = createLessonDocuments([
     {

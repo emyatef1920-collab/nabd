@@ -2275,6 +2275,16 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="search"]):not([type=
 .content-access-indicator > i { width: 16px; height: 16px; }
 .content-access-indicator .lock-toggle-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; }
 .content-access-indicator .lock-toggle-btn i { width: 15px; height: 15px; }
+.library-card-title .content-access-indicator,
+.prophet-card-heading h3 .content-access-indicator,
+.dhikr-title .content-access-indicator { margin-inline-start: 6px; vertical-align: middle; }
+.mushaf-access-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 30px; margin: 8px 0; color: var(--muted); font-size: 12px; }
+.premium-access-hint { color: var(--muted); font-size: 12px; }
+.foundation-locked-hint { margin: 10px 0; color: var(--muted); font-size: 12px; }
+.dhikr-card-heading { flex-wrap: wrap; }
+.ramadan-episode-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ramadan-episode-row .ramadan-episode-card { flex: 1; min-width: 0; }
+.ramadan-episode-row > .content-access-indicator { flex: 0 0 auto; }
 .is-premium-locked { position: relative; }
 .soft-action {
   min-height: 38px; gap: 7px; padding: 0 13px;

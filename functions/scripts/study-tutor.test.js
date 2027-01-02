@@ -24,6 +24,26 @@ test("content access keeps 25 percent free and unlocks the rest for active premi
   assert.equal(isContentAccessAllowed({ overrides: { "stories:three": "free" } }, "stories", "three", 2, 4), true);
 });
 
+test("access overrides cover religious, foundation, daily-life, and Ramadan content", async () => {
+  const { isContentAccessAllowed } = await import("../../admin/admin-service.js");
+  const sections = [
+    "quran-surahs",
+    "adhkar",
+    "prophets",
+    "ramadan",
+    "daily-life",
+    "foundation-letters-en",
+    "foundation-numbers-en"
+  ];
+  for (const section of sections) {
+    assert.equal(isContentAccessAllowed({ overrides: {} }, section, "item", 0, 4), true);
+    assert.equal(isContentAccessAllowed({ overrides: {} }, section, "item", 1, 4), false);
+    assert.equal(isContentAccessAllowed({ overrides: { [`${section}:item`]: "free" } }, section, "item", 3, 4), true);
+    assert.equal(isContentAccessAllowed({ overrides: { [`${section}:item`]: "locked" } }, section, "item", 0, 4, { plan: "premium", status: "active" }), false);
+    assert.equal(isContentAccessAllowed({ overrides: { [`${section}:item`]: "locked" } }, section, "item", 0, 4, null, true), true);
+  }
+});
+
 test("lesson sync creates unique published lesson documents for both audiences", () => {
   const documents = createLessonDocuments([
     {

@@ -289,24 +289,25 @@ document.addEventListener("DOMContentLoaded", async () => {
   function getContentAccessState(section, id, index, total) {
     const key = normalizeAccessKey(section, id);
     const override = adminAccessSettings.overrides?.[key];
-    if (override === "free") return { key, mode: "free", locked: false, accessible: true };
-    if (override === "locked") return { key, mode: "locked", locked: true, accessible: false };
     const freeCount = Math.max(1, Math.ceil(Math.max(0, total) * 0.25));
     const defaultFree = index >= 0 && index < freeCount;
     const isPremium = ownSubscription?.plan === "premium" && isSubscriptionActive(ownSubscription);
+    const isAdmin = isAdminProfile(appStore.getState().profile);
     return {
       key,
-      mode: defaultFree ? "free" : "premium",
-      locked: !defaultFree && !isPremium && !isAdminProfile(appStore.getState().profile),
-      accessible: defaultFree || isPremium || isAdminProfile(appStore.getState().profile)
+      mode: override || (defaultFree ? "free" : "premium"),
+      locked: override === "locked" || (override !== "free" && !defaultFree),
+      accessible: isAdmin || override === "free" || (override !== "locked" && (defaultFree || isPremium))
     };
   }
 
-  function renderContentAccessButton(section, id, index, total) {
+  function renderContentAccessButton(section, id, index, total, options = {}) {
     const state = getContentAccessState(section, id, index, total);
     const isAdmin = isAdminProfile(appStore.getState().profile);
-    const isLocked = state.locked;
-    return `<span class="content-access-indicator${isLocked ? " is-locked" : " is-free"}" title="${isLocked ? "للمشتركين المميزين" : "متاح مجانًا"}"><i data-lucide="${isLocked ? "lock-keyhole" : "unlock"}"></i>${isAdmin ? `<button class="lock-toggle-btn" type="button" data-admin-access-toggle="${escapeHtml(section)}|${escapeHtml(id)}" data-access-index="${index}" data-access-total="${total}" title="${isLocked ? "فتح هذا العنصر" : "قفل هذا العنصر"}" aria-label="${isLocked ? "فتح هذا العنصر" : "قفل هذا العنصر"}"><i data-lucide="${isLocked ? "unlock" : "lock"}"></i></button>` : ""}</span>`;
+    const isLocked = options.locked ?? state.locked;
+    const label = options.label || (isLocked ? "للمشتركين المميزين" : "متاح مجانًا");
+    const nextMode = isLocked ? "free" : "locked";
+    return `<span class="content-access-indicator${isLocked ? " is-locked" : " is-free"}" title="${escapeHtml(label)}"><i data-lucide="${isLocked ? "lock-keyhole" : "unlock"}"></i>${isAdmin ? `<button class="lock-toggle-btn" type="button" data-admin-access-toggle="${escapeHtml(section)}|${escapeHtml(id)}" data-access-index="${index}" data-access-total="${total}" data-access-next-mode="${nextMode}" title="${nextMode === "free" ? "فتح هذا العنصر" : "قفل هذا العنصر"}" aria-label="${nextMode === "free" ? "فتح هذا العنصر" : "قفل هذا العنصر"}"><i data-lucide="${nextMode === "free" ? "unlock" : "lock"}"></i></button>` : ""}</span>`;
   }
 
   function renderReadingAccessControl(kind, item) {
@@ -901,6 +902,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           <button class="islamic-soft-btn" id="quranStopButton" type="button" disabled><i data-lucide="square"></i> إيقاف</button>
         </div>
       </div>
+      <div class="mushaf-access-control" id="quranAccessControl" aria-live="polite"></div>
       <p class="mushaf-reciter-note">${quranReciters.length} قارئًا مرتّلًا ومجوّدًا · اضغط أي آية لتكرارها بعدد مرات تختاره أو لقراءة تفسيرها.</p>
       <audio id="quranAudio" controls preload="none" playsinline aria-label="مشغل تلاوة القرآن"></audio>
       <p class="quran-playback-status" id="quranPlaybackStatus" role="status" aria-live="polite">اختر سورة لعرض أوجه المصحف.</p>
@@ -3241,10 +3243,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderMyCourses();
     renderDailyLife();
     renderRamadan();
+    renderAdhkar();
+    renderProphets();
+    renderQuranSurahOptions();
+    renderQuranAccessControl();
+    if (quranSurahCatalog) void loadQuranSurah();
     renderHome();
     if (isCurrentAdmin()) renderAllAdminPanels();
     renderNovelManager();
     const state = appStore.getState();
+    if (state.activeView === "التأسيس") void renderFoundation();
     if (state.activeView === "تفاصيل المستوى" && state.currentLevel?.audience) {
       try {
         const { audience, languageId, levelId } = state.currentLevel;
@@ -3999,15 +4007,18 @@ document.addEventListener("DOMContentLoaded", async () => {
           <details class="foundation-section" open>
             <summary>الحروف والكلمات والجمل</summary>
             <div class="foundation-letter-list">
-              ${foundation.letters.map((letter) => {
+              ${foundation.letters.map((letter, index) => {
+                const section = `foundation-letters-${languageId}`;
+                const access = getContentAccessState(section, letter.letter, index, foundation.letters.length);
                 const examples = foundation.wordGroups[letter.letter] || [];
                 const sentencesCount = examples.reduce((total, example) => total + (example.sentences?.length || 0), 0);
                 return `
-                  <details class="foundation-letter">
+                  <details class="foundation-letter${access.accessible ? "" : " is-premium-locked"}">
                     <summary><span class="foundation-letter-symbol">${escapeHtml(letter.letter)}</span>
                       <span><strong>${escapeHtml(letter.name)}</strong><small>${escapeHtml(letter.sound)}${letter.ipa ? ` · ${escapeHtml(letter.ipa)}` : ""}</small></span>
-                      <span class="foundation-letter-count">${formatAyahNumber(examples.length)} كلمات · ${formatAyahNumber(sentencesCount)} جمل</span>
+                      <span class="foundation-letter-count">${formatAyahNumber(examples.length)} كلمات · ${formatAyahNumber(sentencesCount)} جمل ${renderContentAccessButton(section, letter.letter, index, foundation.letters.length)}</span>
                     </summary>
+                    ${access.accessible ? `
                     <div class="lesson-actions">
                       <button class="soft-action" type="button" data-speak="${escapeHtml(`${letter.name}. ${letter.sound}`)}" data-language="${escapeHtml(language.speechCode)}">استمع لصوت الحرف</button>
                     </div>
@@ -4030,6 +4041,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                         </article>
                       `).join("")}
                     </div>
+                    ` : `<p class="foundation-locked-hint">اشترك لفتح هذا الحرف وكلماته.</p>`}
                   </details>
                 `;
               }).join("")}
@@ -4038,44 +4050,47 @@ document.addEventListener("DOMContentLoaded", async () => {
           <details class="foundation-section">
             <summary>الأعداد والجمل</summary>
             <div class="foundation-number-list">
-              ${foundation.numbers.map((item) => `
-                <article class="foundation-number-card">
+              ${foundation.numbers.map((item, index) => {
+                const section = `foundation-numbers-${languageId}`;
+                const access = getContentAccessState(section, item.digit, index, foundation.numbers.length);
+                return `
+                <article class="foundation-number-card${access.accessible ? "" : " is-premium-locked"}">
                   <span class="level-number">${escapeHtml(item.digit)}</span>
                   <div><h4 lang="${escapeHtml(language.id)}">${escapeHtml(item.word)}</h4>
-                    <p>${escapeHtml(item.pronunciation)} · <strong>${escapeHtml(item.example)}</strong></p>
-                    ${renderFoundationSentence(item.sentence, language)}
+                    ${access.accessible ? `<p>${escapeHtml(item.pronunciation)} · <strong>${escapeHtml(item.example)}</strong></p>${renderFoundationSentence(item.sentence, language)}` : `<p class="foundation-locked-hint">اشترك لفتح هذا العدد.</p>`}
                   </div>
                   <div class="lesson-actions">
-                    <button class="soft-action" type="button" data-speak="${escapeHtml(item.word)}" data-language="${escapeHtml(language.speechCode)}">استمع للعدد</button>
-                    <button class="soft-action" type="button" data-record>سجّل العدد</button>
+                    ${access.accessible ? `<button class="soft-action" type="button" data-speak="${escapeHtml(item.word)}" data-language="${escapeHtml(language.speechCode)}">استمع للعدد</button><button class="soft-action" type="button" data-record>سجّل العدد</button>` : ""}
                   </div>
-                  <div class="recording-result"></div>
-                  ${renderFoundationPractice(item.word, language.id)}
+                  ${access.accessible ? `<div class="recording-result"></div>${renderFoundationPractice(item.word, language.id)}` : ""}
+                  ${renderContentAccessButton(section, item.digit, index, foundation.numbers.length)}
                 </article>
-              `).join("")}
+              `}).join("")}
             </div>
           </details>
         `;
       } else {
         content.innerHTML = `
-          ${foundation.letters.map((item) => `
-            <article class="level-card">
+          ${foundation.letters.map((item, index) => {
+            const section = `foundation-letters-${languageId}`;
+            const access = getContentAccessState(section, item.letter, index, foundation.letters.length);
+            return `
+            <article class="level-card${access.accessible ? "" : " is-premium-locked"}">
               <span class="level-number">${escapeHtml(item.letter)}</span>
-              <h4>${escapeHtml(item.name)} · ${escapeHtml(item.sound)}</h4>
-              <p><strong>${escapeHtml(item.word)}</strong> — ${escapeHtml(item.meaning)}</p>
-              <p>${escapeHtml(item.sentence)}</p>
-              <button class="soft-action" type="button" data-speak="${escapeHtml(item.audioText)}" data-language="${escapeHtml(language.speechCode)}">استمع للنطق</button>
+              <h4>${escapeHtml(item.name)} · ${escapeHtml(item.sound)} ${renderContentAccessButton(section, item.letter, index, foundation.letters.length)}</h4>
+              ${access.accessible ? `<p><strong>${escapeHtml(item.word)}</strong> — ${escapeHtml(item.meaning)}</p><p>${escapeHtml(item.sentence)}</p><button class="soft-action" type="button" data-speak="${escapeHtml(item.audioText)}" data-language="${escapeHtml(language.speechCode)}">استمع للنطق</button>` : `<p class="foundation-locked-hint">اشترك لفتح هذا الحرف.</p>`}
             </article>
-          `).join("")}
-          ${foundation.numbers.map((item) => `
-            <article class="level-card">
+          `}).join("")}
+          ${foundation.numbers.map((item, index) => {
+            const section = `foundation-numbers-${languageId}`;
+            const access = getContentAccessState(section, item.digit, index, foundation.numbers.length);
+            return `
+            <article class="level-card${access.accessible ? "" : " is-premium-locked"}">
               <span class="level-number">${escapeHtml(item.digit)}</span>
-              <h4>${escapeHtml(item.word)} · ${escapeHtml(item.pronunciation)}</h4>
-              <p><strong>${escapeHtml(item.example)}</strong></p>
-              <p>${escapeHtml(item.sentence)}</p>
-              <button class="soft-action" type="button" data-speak="${escapeHtml(`${item.word}. ${item.sentence}`)}" data-language="${escapeHtml(language.speechCode)}">استمع للنطق</button>
+              <h4>${escapeHtml(item.word)} · ${escapeHtml(item.pronunciation)} ${renderContentAccessButton(section, item.digit, index, foundation.numbers.length)}</h4>
+              ${access.accessible ? `<p><strong>${escapeHtml(item.example)}</strong></p><p>${escapeHtml(item.sentence)}</p><button class="soft-action" type="button" data-speak="${escapeHtml(`${item.word}. ${item.sentence}`)}" data-language="${escapeHtml(language.speechCode)}">استمع للنطق</button>` : `<p class="foundation-locked-hint">اشترك لفتح هذا العدد.</p>`}
             </article>
-          `).join("")}
+          `}).join("")}
         `;
       }
       if (foundation.wordGroups) {
@@ -4349,6 +4364,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     list.innerHTML = items.length
       ? items.map(({ type: itemType, item }) => {
+        const accessSection = itemType === "story" ? "stories" : "novels";
+        const accessCollection = itemType === "story" ? getStoryCollection() : getNovelCollection();
+        const accessIndex = accessCollection.findIndex((entry) => entry.id === item.id);
+        const access = getContentAccessState(accessSection, item.id, accessIndex, accessCollection.length);
         const language = languages.find((entry) => entry.id === item.languageId);
         const langLabel = language?.label || "";
         const speechCode = language?.speechCode || "ar-SA";
@@ -4367,7 +4386,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           : `data-open-novel="${escapeHtml(item.id)}"`;
 
         return `
-          <article class="library-card">
+          <article class="library-card${access.accessible ? "" : " is-premium-locked"}">
             <div class="library-card-header">
               ${cover}
               <span class="library-card-badge">${itemType === "story" ? "قصة" : "رواية"}</span>
@@ -4377,16 +4396,16 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <span><i data-lucide="languages"></i> ${escapeHtml(langLabel)}</span>
                 <span><i data-lucide="users"></i> ${audienceLabel}</span>
               </div>
-              <h3 class="library-card-title">${escapeHtml(item.title)}</h3>
-              <p class="library-card-summary">${escapeHtml(summaryText)}</p>
+              <h3 class="library-card-title">${escapeHtml(item.title)} ${renderContentAccessButton(accessSection, item.id, accessIndex, accessCollection.length)}</h3>
+              <p class="library-card-summary">${access.accessible ? escapeHtml(summaryText) : "اشترك لفتح هذا المحتوى."}</p>
               ${pagesMeta ? `<p class="library-card-pages"><i data-lucide="book-open"></i> ${escapeHtml(pagesMeta)}</p>` : ""}
 
               <div class="library-card-footer">
                 <span class="difficulty-tag diff-${levelCode}">${escapeHtml(item.level || "مبتدئ")}</span>
                 <div class="library-card-actions">
-                  <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(listenText)}" data-language="${escapeHtml(speechCode)}" aria-label="استمع إلى ${escapeHtml(item.title)}" title="استمع"><i data-lucide="volume-2"></i></button>
-                  <button class="download-icon-btn" type="button" data-download-${itemType}="${escapeHtml(item.id)}" aria-label="تحميل ${itemType === "story" ? "القصة" : "الرواية"}" title="تحميل"><i data-lucide="download"></i></button>
-                  <button class="primary-btn" type="button" ${openAttr} data-back-view="المكتبة" data-nav-view="المكتبة">
+                  <button class="listen-icon-btn" type="button" data-speak="${escapeHtml(listenText)}" data-language="${escapeHtml(speechCode)}" aria-label="استمع إلى ${escapeHtml(item.title)}" title="استمع" ${access.accessible ? "" : "disabled"}><i data-lucide="volume-2"></i></button>
+                  <button class="download-icon-btn" type="button" data-download-${itemType}="${escapeHtml(item.id)}" aria-label="تحميل ${itemType === "story" ? "القصة" : "الرواية"}" title="تحميل" ${access.accessible ? "" : "disabled"}><i data-lucide="download"></i></button>
+                  <button class="primary-btn" type="button" ${openAttr} data-back-view="المكتبة" data-nav-view="المكتبة" ${access.accessible ? "" : "disabled"}>
                     <i data-lucide="book-open"></i> ${itemType === "story" ? "اقرأ" : "استكشف"}
                   </button>
                 </div>
@@ -5435,8 +5454,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const isArabic = language.id === "ar";
     const translationLang = isArabic ? "en" : "ar";
     const translationTag = isArabic ? "الترجمة بالإنجليزية" : "الترجمة بالعربية";
-    listEl.innerHTML = DAILY_LIFE_SITUATIONS.map((situation) => {
-      const phrasesHtml = situation.phrases.map((phrase, index) => {
+    listEl.innerHTML = DAILY_LIFE_SITUATIONS.map((situation, index) => {
+      const access = getContentAccessState("daily-life", situation.id, index, DAILY_LIFE_SITUATIONS.length);
+      const phrasesHtml = access.accessible ? situation.phrases.map((phrase, index) => {
         const key = `${situation.id}-${index}`;
         const text = phrase[language.id] || "";
         const translation = phrase[translationLang] || "";
@@ -5458,7 +5478,7 @@ document.addEventListener("DOMContentLoaded", async () => {
               <p lang="${translationLang}" dir="${translationLang === "ar" ? "rtl" : "ltr"}">${escapeHtml(translation)}</p>
             </div>
           </div>`;
-      }).join("");
+      }).join("") : `<p class="premium-access-hint">اشترك لفتح عبارات هذا الموقف والاستماع إليها.</p>`;
       const lessonLinksHtml = situation.lessons.map((ref) => {
         try {
           const { course, level } = getManagedCourseLevel(ref.audience, language.id, ref.levelId);
@@ -5495,15 +5515,16 @@ document.addEventListener("DOMContentLoaded", async () => {
           </button>`;
       }).join("");
       return `
-        <article class="situation-card" aria-labelledby="situationTitle-${situation.id}">
+        <article class="situation-card${access.accessible ? "" : " is-premium-locked"}" aria-labelledby="situationTitle-${situation.id}">
           <div class="situation-card-head">
             <span class="situation-emoji" aria-hidden="true">${situation.emoji}</span>
             <div>
-              <h3 id="situationTitle-${situation.id}">${escapeHtml(situation.title)}</h3>
-              <p class="situation-summary">${escapeHtml(situation.summary)}</p>
+              <h3 id="situationTitle-${situation.id}">${escapeHtml(situation.title)} ${renderContentAccessButton("daily-life", situation.id, index, DAILY_LIFE_SITUATIONS.length)}</h3>
+              <p class="situation-summary">${access.accessible ? escapeHtml(situation.summary) : "اشترك لفتح هذا الموقف."}</p>
             </div>
           </div>
           <div class="situation-phrases">${phrasesHtml}</div>
+          ${access.accessible ? `
           <div class="situation-links">
             <div class="situation-link-group">
               <h4><i data-lucide="graduation-cap" aria-hidden="true"></i> دروس مرتبطة من المنهج</h4>
@@ -5514,6 +5535,7 @@ document.addEventListener("DOMContentLoaded", async () => {
               <div class="situation-link-list">${readingLinksHtml || '<p class="situation-link-empty">لا توجد قراءات مرتبطة متاحة لهذه اللغة بعد.</p>'}</div>
             </div>
           </div>
+          ` : ""}
         </article>`;
     }).join("");
     if (window.lucide) window.lucide.createIcons();
@@ -5624,7 +5646,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   function isRamadanEpisodeLocked(episode) {
-    return !isRamadanEpisodeUnlocked(episode, { now: new Date(), seasonStart: getRamadanSeasonStart() });
+    const visible = getVisibleRamadanEpisodes(ramadanEpisodes);
+    const index = visible.findIndex((entry) => entry.id === episode?.id);
+    const access = getContentAccessState("ramadan", episode?.id, index, visible.length);
+    const override = adminAccessSettings.overrides?.[normalizeAccessKey("ramadan", episode?.id)];
+    const isAdmin = isAdminProfile(appStore.getState().profile);
+    const isScheduled = isRamadanEpisodeUnlocked(episode, { now: new Date(), seasonStart: getRamadanSeasonStart() });
+    return !(access.accessible && (isAdmin || override === "free" || isScheduled));
   }
 
   function formatRamadanDate(date) {
@@ -6493,7 +6521,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       const seasonStart = getRamadanSeasonStart();
       const now = new Date();
       const status = getRamadanSeasonStatus({ now, seasonStart });
-      const allLocked = visible.length > 0 && !visible.some((item) => isRamadanEpisodeUnlocked(item, { now, seasonStart }));
+      const allLocked = visible.length > 0 && !visible.some((item) => !isRamadanEpisodeLocked(item));
       if (allLocked) {
         const daysLeft = Math.max(0, 1 - status.day);
         const startLabel = formatRamadanDate(status.startDate);
@@ -6544,7 +6572,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const seasonStart = getRamadanSeasonStart();
     const now = new Date();
     const status = getRamadanSeasonStatus({ now, seasonStart });
-    const unlockedCount = visible.filter((episode) => isRamadanEpisodeUnlocked(episode, { now, seasonStart })).length;
+    const unlockedCount = visible.filter((episode) => !isRamadanEpisodeLocked(episode)).length;
     const scheduledCount = visible.filter((episode) => episode.releaseDay >= 1).length;
     let text = "";
     if (status.finished) {
@@ -6577,16 +6605,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     const seasonStart = getRamadanSeasonStart();
     const now = new Date();
     const status = getRamadanSeasonStatus({ now, seasonStart });
-    listEl.innerHTML = visible.map((episode) => {
-      const locked = !isRamadanEpisodeUnlocked(episode, { now, seasonStart });
+    listEl.innerHTML = visible.map((episode, index) => {
+      const access = getContentAccessState("ramadan", episode.id, index, visible.length);
+      const override = adminAccessSettings.overrides?.[normalizeAccessKey("ramadan", episode.id)];
+      const isAdmin = isAdminProfile(appStore.getState().profile);
+      const scheduledLocked = !isRamadanEpisodeUnlocked(episode, { now, seasonStart }) && !isAdmin && override !== "free";
+      const locked = isRamadanEpisodeLocked(episode);
       const active = !locked && episode.id === ramadanActiveEpisodeId;
       const completed = isRamadanEpisodeCompleted(episode.id);
       const releaseDate = getRamadanEpisodeReleaseDate(episode, seasonStart);
-      const releaseTitle = locked && releaseDate ? ` title="تُفتح تلقائيًا في ${escapeHtml(formatRamadanDate(releaseDate))}"` : "";
+      const releaseTitle = scheduledLocked && releaseDate ? ` title="تُفتح تلقائيًا في ${escapeHtml(formatRamadanDate(releaseDate))}"` : "";
       const isFresh = !locked && episode.releaseDay >= 1 && episode.releaseDay === status.day;
       const badges = [
         locked
-          ? `<span class="ramadan-episode-badge is-locked"><i data-lucide="lock" aria-hidden="true"></i> تُفتح في ليلة ${episode.releaseDay}</span>`
+          ? `<span class="ramadan-episode-badge is-locked"><i data-lucide="lock" aria-hidden="true"></i> ${scheduledLocked ? `تُفتح في ليلة ${episode.releaseDay}` : "للمشتركين"}</span>`
           : episode.releaseDay >= 1
             ? `<span class="ramadan-episode-badge is-night"><i data-lucide="moon-star" aria-hidden="true"></i> الليلة ${episode.releaseDay}</span>`
             : `<span class="ramadan-episode-badge">متاحة الآن</span>`,
@@ -6596,17 +6628,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         completed ? `<span class="ramadan-episode-badge is-done"><i data-lucide="circle-check" aria-hidden="true"></i> مكتملة</span>` : ""
       ].filter(Boolean).join("");
       return `
-        <button class="ramadan-episode-card${active ? " is-active" : ""}${completed ? " is-completed" : ""}${locked ? " is-locked" : ""}" type="button"
-          data-ramadan-episode="${escapeHtml(episode.id)}"
-          aria-pressed="${active ? "true" : "false"}"${locked ? ' disabled aria-disabled="true"' : ""}${releaseTitle}>
-          <span class="ramadan-episode-icon" aria-hidden="true"><i data-lucide="${locked ? "lock" : active ? "headphones" : "moon-star"}"></i></span>
-          <span class="ramadan-episode-copy">
-            <strong>${escapeHtml(episode.title)}</strong>
-            <small>${escapeHtml(episode.age)} · ${escapeHtml(episode.duration)}${locked ? ` · تُفتح في ليلة ${episode.releaseDay}` : ""}</small>
-            <span class="ramadan-episode-badges">${badges}</span>
-          </span>
-          ${active ? `<span class="ramadan-episode-now">مختارة</span>` : ""}
-        </button>`;
+        <div class="ramadan-episode-row">
+          <button class="ramadan-episode-card${active ? " is-active" : ""}${completed ? " is-completed" : ""}${locked ? " is-locked" : ""}" type="button"
+            data-ramadan-episode="${escapeHtml(episode.id)}"
+            aria-pressed="${active ? "true" : "false"}"${locked ? ' disabled aria-disabled="true"' : ""}${releaseTitle}>
+            <span class="ramadan-episode-icon" aria-hidden="true"><i data-lucide="${locked ? "lock" : active ? "headphones" : "moon-star"}"></i></span>
+            <span class="ramadan-episode-copy">
+              <strong>${escapeHtml(episode.title)}</strong>
+              <small>${escapeHtml(episode.age)} · ${escapeHtml(episode.duration)}${scheduledLocked ? ` · تُفتح في ليلة ${episode.releaseDay}` : ""}</small>
+              <span class="ramadan-episode-badges">${badges}</span>
+            </span>
+            ${active ? `<span class="ramadan-episode-now">مختارة</span>` : ""}
+          </button>
+          ${renderContentAccessButton("ramadan", episode.id, index, visible.length, {
+            locked: locked || access.locked,
+            label: scheduledLocked ? `تُفتح في ليلة ${episode.releaseDay}` : undefined
+          })}
+        </div>`;
     }).join("");
     if (window.lucide) window.lucide.createIcons();
   }
@@ -6674,7 +6712,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const seasonStart = getRamadanSeasonStart();
     const now = new Date();
     const visible = sortRamadanEpisodesByRelease(getVisibleRamadanEpisodes(ramadanEpisodes));
-    const unlocked = visible.filter((episode) => isRamadanEpisodeUnlocked(episode, { now, seasonStart }));
+    const unlocked = visible.filter((episode) => !isRamadanEpisodeLocked(episode));
     const activeVisible = unlocked.find((episode) => episode.id === ramadanActiveEpisodeId) || null;
     if (!unlocked.length) {
       if (ramadanPlaying) stopRamadanPlayback({ silent: true });
@@ -8100,6 +8138,35 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
+  function renderQuranAccessControl() {
+    const control = religiousView.querySelector("#quranAccessControl");
+    const surahNumber = Number(quranSurahSelect.value);
+    if (!control || !Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+      if (control) control.replaceChildren();
+      return;
+    }
+    const surah = quranSurahCatalog?.find((entry) => entry.number === surahNumber);
+    const access = getContentAccessState("quran-surahs", String(surahNumber), surahNumber - 1, 114);
+    control.innerHTML = `<span>${escapeHtml(surah?.name || `السورة ${surahNumber}`)}</span>${renderContentAccessButton(
+      "quran-surahs",
+      String(surahNumber),
+      surahNumber - 1,
+      114
+    )}${access.accessible ? "" : `<span class="premium-access-hint">اشترك لفتح السورة والاستماع إليها.</span>`}`;
+  }
+
+  function renderQuranSurahOptions() {
+    if (!quranSurahCatalog) return;
+    const selected = quranSurahCatalog.some((surah) => String(surah.number) === quranSurahSelect.value)
+      ? quranSurahSelect.value
+      : "1";
+    quranSurahSelect.innerHTML = quranSurahCatalog.map((surah) => {
+      const access = getContentAccessState("quran-surahs", String(surah.number), surah.number - 1, quranSurahCatalog.length);
+      return `<option value="${surah.number}">${access.locked ? "🔒" : "🔓"} ${surah.number}. ${escapeHtml(surah.name)} — ${escapeHtml(surah.englishName)}</option>`;
+    }).join("");
+    quranSurahSelect.value = selected;
+  }
+
   function renderQuranPage() {
     const surah = quranSurahData;
     const total = quranPages.length;
@@ -8319,6 +8386,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     const surahNumber = Number(quranSurahSelect.value);
     const edition = quranReciterSelect.value;
     if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) return;
+    renderQuranAccessControl();
+    const access = getContentAccessState("quran-surahs", String(surahNumber), surahNumber - 1, 114);
+    if (!access.accessible) {
+      quranRequestId += 1;
+      stopQuranPlayback("");
+      closeAyahPanel();
+      quranSurahData = null;
+      quranPages = [];
+      quranPageStrip.replaceChildren();
+      quranPagesContainer.innerHTML = `<div class="mushaf-loading"><span class="mushaf-loading-ornament" aria-hidden="true">۞</span><p>هذه السورة من المحتوى المميز. اشترك لفتحها.</p></div>`;
+      religiousView.querySelector("#quranPrevPage").disabled = true;
+      religiousView.querySelector("#quranNextPage").disabled = true;
+      quranPlayButton.disabled = true;
+      religiousView.querySelector("#quranSurahMeta").textContent = "";
+      setQuranPlaybackStatus("اشترك لقراءة السورة وتشغيل التلاوة.");
+      return;
+    }
     const requestId = ++quranRequestId;
     stopQuranPlayback("");
     closeAyahPanel();
@@ -8346,6 +8430,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         page: group.page,
         ayahs: group.ayahs.map((ayah) => ({ ayah, index: surah.ayahs.indexOf(ayah) }))
       }));
+      quranPlayButton.disabled = false;
       quranCurrentPageIndex = resetPage ? 0 : Math.min(Math.max(quranCurrentPageIndex, 0), Math.max(quranPages.length - 1, 0));
       quranSelectedAyahIndex = -1;
       renderQuranPage();
@@ -8380,11 +8465,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           throw new Error("لم تكتمل قائمة السور الواردة من المصدر.");
         }
         quranSurahCatalog = surahs;
-        quranSurahSelect.innerHTML = surahs.map((surah) =>
-          `<option value="${surah.number}">${surah.number}. ${escapeHtml(surah.name)} — ${escapeHtml(surah.englishName)}</option>`
-        ).join("");
-        quranSurahSelect.value = "1";
         quranSurahSelect.disabled = false;
+        renderQuranSurahOptions();
+        renderQuranAccessControl();
         await loadQuranSurah();
       } catch (error) {
         quranSurahSelect.disabled = false;
@@ -8611,23 +8694,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     const visibleAdhkar = adhkar.filter((item) => adhkarCategory === "all" || item.category === adhkarCategory);
     religiousView.querySelector("#adhkarList").innerHTML = visibleAdhkar.map((item) => {
+      const index = adhkar.findIndex((entry) => entry.id === item.id);
+      const access = getContentAccessState("adhkar", item.id, index, adhkar.length);
       const completed = Math.min(adhkarCounts.get(item.id) || 0, item.count);
       const done = completed >= item.count;
       const percent = Math.min(100, Math.round((completed / item.count) * 100));
-      return `<article class="dhikr-card${done ? " dhikr-card--done" : ""}" data-dhikr-id="${escapeHtml(item.id)}">
+      return `<article class="dhikr-card${done ? " dhikr-card--done" : ""}${access.accessible ? "" : " is-premium-locked"}" data-dhikr-id="${escapeHtml(item.id)}">
         <div class="dhikr-card-heading">
-          <span class="dhikr-title"><span class="dhikr-ornament" aria-hidden="true">✦</span>${escapeHtml(item.title)}</span>
+          <span class="dhikr-title"><span class="dhikr-ornament" aria-hidden="true">✦</span>${escapeHtml(item.title)} ${renderContentAccessButton("adhkar", item.id, index, adhkar.length)}</span>
           <span class="dhikr-counter${done ? " complete" : ""}">${formatAyahNumber(completed)} / ${formatAyahNumber(item.count)}</span>
         </div>
-        <p class="dhikr-text">${escapeHtml(item.text)}</p>
-        <div class="dhikr-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${item.count}" aria-valuenow="${completed}" aria-label="تقدم الذكر"><span style="width:${percent}%"></span></div>
+        ${access.accessible ? `<p class="dhikr-text">${escapeHtml(item.text)}</p>
+        <div class="dhikr-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${item.count}" aria-valuenow="${completed}" aria-label="تقدم الذكر"><span style="width:${percent}%"></span></div>` : `<p class="dhikr-text">اشترك لفتح هذا الذكر والاستماع إليه.</p>`}
         <div class="dhikr-card-footer">
-          <a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source)}</a>
-          <div class="dhikr-actions">
+          ${access.accessible ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source)}</a>` : ""}
+          ${access.accessible ? `<div class="dhikr-actions">
             <button class="islamic-soft-btn dhikr-listen" type="button" data-speak="${escapeHtml(item.text)}" data-language="ar-SA" aria-label="استمع إلى الذكر"><i data-lucide="volume-2"></i> استمع</button>
             <button class="islamic-primary-btn dhikr-count-btn" type="button" data-increment-dhikr="${escapeHtml(item.id)}" ${done ? "disabled" : ""}>${done ? "اكتمل ✓" : "تم الذكر"}</button>
             <button class="text-action" type="button" data-reset-dhikr="${escapeHtml(item.id)}" ${completed === 0 ? "disabled" : ""}>إعادة</button>
-          </div>
+          </div>` : ""}
         </div>
       </article>`;
     }).join("");
@@ -8654,7 +8739,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     const chip = event.target.closest("[data-dhikr-category]");
     if (chip) setAdhkarCategory(chip.dataset.dhikrCategory);
   });
-  quranSurahSelect.addEventListener("change", () => void loadQuranSurah({ resetPage: true }));
+  quranSurahSelect.addEventListener("change", () => {
+    renderQuranAccessControl();
+    void loadQuranSurah({ resetPage: true });
+  });
   quranReciterSelect.addEventListener("change", () => void loadQuranSurah({ resetPage: false }));
   quranPlayButton.addEventListener("click", startPagePlayback);
   quranStopButton.addEventListener("click", () => stopQuranPlayback());
@@ -8791,8 +8879,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     const stories = filterProphetStories(activeFilter.id);
     status.textContent = `${formatAyahNumber(stories.length)} ${stories.length === 1 ? "قصة" : "قصص"} · ${activeFilter.label}`;
-    grid.innerHTML = stories.map((story) => `
-      <article class="prophet-card prophet-card--${story.kind}">
+    grid.innerHTML = stories.map((story) => {
+      const index = prophetStories.findIndex((entry) => entry.id === story.id);
+      const access = getContentAccessState("prophets", story.id, index, prophetStories.length);
+      return `
+      <article class="prophet-card prophet-card--${story.kind}${access.accessible ? "" : " is-premium-locked"}">
         <div class="prophet-card-top">
           <span class="prophet-cover" aria-hidden="true">${story.cover}</span>
           <div class="prophet-card-heading">
@@ -8800,24 +8891,29 @@ document.addEventListener("DOMContentLoaded", async () => {
               <span class="prophet-badge prophet-badge--${story.kind}">${escapeHtml(story.kindLabel)}</span>
               ${story.ululAzm ? `<span class="prophet-badge prophet-badge--azm">من أولي العزم</span>` : ""}
             </div>
-            <h3>${escapeHtml(story.name)}</h3>
+            <h3>${escapeHtml(story.name)} ${renderContentAccessButton("prophets", story.id, index, prophetStories.length)}</h3>
             <p class="prophet-card-title">${escapeHtml(story.title)}</p>
           </div>
         </div>
-        <p class="prophet-summary">${escapeHtml(story.summary)}</p>
+        <p class="prophet-summary">${access.accessible ? escapeHtml(story.summary) : "اشترك لقراءة القصة كاملة."}</p>
         <p class="prophet-meta"><span>${escapeHtml(story.era)}</span><span>${escapeHtml(story.place)}</span><span>${formatAyahNumber(story.sections.length)} فصول</span></p>
         <div class="prophet-card-actions">
-          <button class="islamic-primary-btn" type="button" data-prophet-open="${escapeHtml(story.id)}"><i data-lucide="book-open"></i> اقرأ القصة</button>
-          <button class="islamic-soft-btn prophet-listen-btn" type="button" data-speak="${escapeHtml(getProphetStoryText(story))}" data-language="ar-SA" aria-label="استمع إلى قصة ${escapeHtml(story.shortName)}" title="استمع للقصة"><i data-lucide="volume-2"></i> استمع</button>
+          <button class="islamic-primary-btn" type="button" data-prophet-open="${escapeHtml(story.id)}" ${access.accessible ? "" : "disabled"}><i data-lucide="book-open"></i> اقرأ القصة</button>
+          <button class="islamic-soft-btn prophet-listen-btn" type="button" data-speak="${escapeHtml(getProphetStoryText(story))}" data-language="ar-SA" aria-label="استمع إلى قصة ${escapeHtml(story.shortName)}" title="استمع للقصة" ${access.accessible ? "" : "disabled"}><i data-lucide="volume-2"></i> استمع</button>
         </div>
       </article>
-    `).join("");
+    `}).join("");
     if (window.lucide) window.lucide.createIcons();
   }
 
   function openProphetStory(storyId, { scroll = true } = {}) {
     const story = getProphetStoryById(storyId);
     if (!story || !prophetsView) return;
+    const index = prophetStories.findIndex((entry) => entry.id === story.id);
+    if (!getContentAccessState("prophets", story.id, index, prophetStories.length).accessible) {
+      showToast("اشترك لفتح قصة الأنبياء والرسل.");
+      return;
+    }
     const grid = prophetsView.querySelector("#prophetsGrid");
     const reader = prophetsView.querySelector("#prophetReader");
     if (!grid || !reader) return;
@@ -10145,8 +10241,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     openSearchResult(searchResults[Number(option.dataset.searchIndex)]);
   });
 
-  document.addEventListener("click", (event) => {
+  document.addEventListener("click", async (event) => {
     if (!searchBox.contains(event.target)) closeSearchPanel();
+    const accessBtn = event.target.closest("[data-admin-access-toggle]");
+    if (!accessBtn) return;
+    event.preventDefault();
+    const profile = appStore.getState().profile;
+    if (!requireAdminAction()) return;
+    const [section, ...idParts] = accessBtn.dataset.adminAccessToggle.split("|");
+    const id = idParts.join("|");
+    const nextMode = accessBtn.dataset.accessNextMode === "free" ? "free" : "locked";
+    adminAccessSettings = setAdminAccessOverride(adminAccessSettings, section, id, nextMode);
+    try {
+      await pushRemoteAdminAccess(profile, adminAccessSettings);
+      showToast(nextMode === "locked" ? "تم قفل العنصر." : "تم فتح العنصر للمجانيين.");
+    } catch (error) {
+      showToast(`تم الحفظ على هذا الجهاز فقط: ${error.message}`);
+    }
+    refreshContentAfterAdminChange();
   });
 
   document.addEventListener("keydown", (event) => {
